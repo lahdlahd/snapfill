@@ -1,0 +1,22 @@
+{
+  "name": "snapfill-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SNAPFILL solver bot and latency benchmark (Base Sepolia -> Unichain Sepolia, settled by Reactive Lasna)",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "solver": "tsx src/solver.ts",
+    "bench": "tsx src/bench.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "dotenv": "17.2.3",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
+  }
+}

@@ -15,3 +15,16 @@ jobs:
       - run: forge fmt --check src test
       - run: forge build --sizes
       - run: forge test -vv
+
+  bot:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run typecheck

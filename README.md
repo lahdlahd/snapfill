@@ -13,8 +13,9 @@ SNAPFILL makes the check a Reactive contract. It watches both chains, matches ea
 order it claims to fill, and pays the solver back on the origin chain through a Reactive callback. No
 off-chain relayer, keeper or oracle is involved.
 
-> Status: **Milestone 0** (core loop). Contracts and tests are done. The live testnet run is next.
-> Measured latency and transaction hashes will be added here from real runs only.
+> Status: the core loop runs live on Base Sepolia, Reactive Lasna and Unichain Sepolia (first run
+> 30 Nov 2026: solver repaid 2.3 s after filling). A solver bot and a latency benchmark are in `bot/`.
+> Latency figures here come from real benchmark runs only.
 
 ## How it works
 
@@ -123,6 +124,36 @@ cast balance --ether --rpc-url $LASNA_RPC $(cast wallet address --private-key $P
 ```
 
 `smoke.sh` can be run again for more orders. Each run is appended to `deployments/runs.csv`.
+
+### 4. Solver bot and latency benchmark
+
+Needs Node 20 or newer.
+
+```bash
+cd bot && npm install
+npm run solver              # a standalone solver: fills every new order it can, until Ctrl+C
+npm run bench -- --runs 20  # opens 20 real orders one at a time and times every leg
+```
+
+The solver watches `Open` on Base Sepolia and fills on Unichain Sepolia. It checks each order first:
+right settlers and tokens, enough time before the deadline, and it never pays out more than the order
+locks. It does not repay itself. That is done by the Reactive contract.
+
+The benchmark runs the solver in the same process and writes `runs.json`, `runs.csv` and `summary.md`
+to `deployments/benchmarks/<time>/`. The summary reports, for each leg, the median, 90th percentile,
+minimum and maximum, plus a link to every transaction:
+
+| Leg | From | To |
+|---|---|---|
+| Reactive pickup | solver's fill confirmed (Unichain) | settlement requested (Lasna) |
+| **Solver repaid** | solver's fill confirmed (Unichain) | `Settled` on Base Sepolia |
+| Solver speed | order confirmed (Base) | fill confirmed (Unichain) |
+| Whole loop | order sent (Base) | `Settled` on Base Sepolia |
+
+Times are measured on one clock. Events are found by polling every 200 ms, so each figure is an upper
+bound. Optional settings in `.env`: `SOLVER_PRIVATE_KEY` and `SOLVER_REPAY_ADDRESS` (separate solver
+wallet), `SOLVER_MIN_FEE_BPS`, `SOLVER_POLL_MS`, `BENCH_POLL_MS`. Public RPCs can rate-limit; a
+private RPC URL in `.env` reduces that.
 
 ### If it stalls
 
