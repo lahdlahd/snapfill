@@ -6,6 +6,8 @@ import { baseSepolia } from "./config";
 export const wagmiConfig = createConfig({
   chains: [baseSepolia],
   connectors: [injected()],
+  // Each installed wallet announces itself (EIP-6963) and gets its own connector.
+  multiInjectedProviderDiscovery: true,
   transports: { [baseSepolia.id]: http() },
   ssr: true,
 });

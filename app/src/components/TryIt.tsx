@@ -51,7 +51,14 @@ export function TryIt({ busy, onOpened }: Props) {
   }, [refresh]);
 
   const wrongChain = isConnected && chainId !== baseSepolia.id;
-  const hasWallet = connectors.length > 0;
+  // Wallets announce themselves (EIP-6963), so each installed wallet gets its own button. The generic
+  // "injected" connector is only offered when no wallet announced itself, because with several wallet
+  // extensions installed it may point at the wrong one.
+  const announced = connectors.filter((c) => c.id !== "injected");
+  const wallets = [...(announced.length ? announced : connectors)].sort(
+    (a, b) => Number(b.id === "io.metamask") - Number(a.id === "io.metamask"),
+  );
+  const hasWallet = wallets.length > 0;
   const needsTokens = !!bal && !!units && bal.token < units;
   const needsAllowance = !!bal && !!units && bal.allowance < units;
   const noGas = !!bal && bal.eth === 0n;
@@ -126,9 +133,20 @@ export function TryIt({ busy, onOpened }: Props) {
       {!hasWallet && <p className="note">Install a browser wallet such as MetaMask to open an order. You can still watch live orders below.</p>}
 
       {hasWallet && !isConnected && (
-        <button className="btn primary" onClick={() => connect.mutate({ connector: connectors[0]! })} disabled={connect.isPending}>
-          {connect.isPending ? "Connecting…" : "Connect wallet"}
-        </button>
+        <div className="wallets">
+          {wallets.map((c) => (
+            <button key={c.uid} className="btn primary" onClick={() => connect.mutate({ connector: c })} disabled={connect.isPending}>
+              {connect.isPending && connect.variables?.connector === c ? "Check your wallet…" : `Connect ${c.name === "Injected" ? "browser wallet" : c.name}`}
+            </button>
+          ))}
+          {connect.error && (
+            <p className="error">
+              {/rejected|denied/i.test(connect.error.message)
+                ? "The connection was rejected in your wallet."
+                : `Could not connect: ${(connect.error as { shortMessage?: string }).shortMessage ?? connect.error.message.split("\n")[0]}`}
+            </p>
+          )}
+        </div>
       )}
 
       {isConnected && (
