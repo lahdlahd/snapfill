@@ -1,0 +1,27 @@
+{
+  "name": "snapfill-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SNAPFILL dashboard: open an order and watch it settle across Base Sepolia, Unichain Sepolia and Reactive Lasna",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "npx serve out",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "5.3.0",
+    "@tanstack/react-query": "5.108.4",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "viem": "2.58.8",
+    "wagmi": "3.7.12"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3"
+  }
+}

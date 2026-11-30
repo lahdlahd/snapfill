@@ -197,6 +197,22 @@ wallet), `SOLVER_MIN_FEE_BPS`, `SOLVER_POLL_MS` (150), `SOLVER_FILL_GAS` (250000
 `SOLVER_OVERLAP_BLOCKS` (10), `BENCH_POLL_MS` (200). Public RPCs can rate-limit; a
 private RPC URL in `.env` reduces that.
 
+### 5. Dashboard
+
+`app/` is a Next.js page where anyone can open an order from their own wallet (MetaMask or any browser
+wallet on Base Sepolia) and watch it cross the three chains on a live clock. It also lists every order
+from the last ten minutes, read straight from the chains, and the benchmark results.
+
+```bash
+cd app && npm install
+npm run dev      # http://localhost:3000
+npm run build    # static site in app/out, no server and no secrets
+```
+
+The solver must be running (`npm run solver` in `bot/`) for orders opened in the dashboard to be filled.
+Contract addresses default to the live deployment above and can be changed with `NEXT_PUBLIC_*`
+variables (see `app/src/lib/config.ts`).
+
 ### If it stalls
 
 ```bash
