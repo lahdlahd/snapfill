@@ -1,0 +1,160 @@
+# SNAPFILL
+
+**Cross-chain intent settlement in seconds, verified by Reactive Network.**
+
+Entry for the Reactive Omni Buildathon, track **Every Second Counts**.
+
+In a cross-chain intent, the user locks funds on one chain and a solver pays them on another chain
+first, then waits to be repaid. How long that wait lasts decides how much capital a solver has to keep
+idle. ERC-7683 leaves the repayment check to each protocol: Across uses an optimistic oracle, UniswapX
+uses off-chain attestations.
+
+SNAPFILL makes the check a Reactive contract. It watches both chains, matches each fill against the
+order it claims to fill, and pays the solver back on the origin chain through a Reactive callback. No
+off-chain relayer, keeper or oracle is involved.
+
+> Status: **Milestone 0** (core loop). Contracts and tests are done. The live testnet run is next.
+> Measured latency and transaction hashes will be added here from real runs only.
+
+## How it works
+
+```
+ Base Sepolia (origin)          Reactive Lasna                  Unichain Sepolia (destination)
+ ---------------------          --------------                  ------------------------------
+ 1. user: open()                                                 
+    locks sfUSD                                                  
+    emits Open(orderId) ───────► 3. SnapfillReactive.react()  ◄─── 2. solver: fill(order)
+                                    - Open seen? Fill seen?          pays the recipient
+                                    - same orderId, right chain      emits Filled(orderId)
+                                      and settler, not settled
+                                    - requestCallback(settle)
+ 4. callback proxy ◄────────────────┘
+    OriginSettler.settle()
+    pays the solver, emits Settled(fill tx hash)
+```
+
+| Contract | Chain | Role |
+|---|---|---|
+| `OriginSettler` | Base Sepolia (84532) | Locks the user's tokens, pays the solver on a verified callback, refunds unfilled orders |
+| `DestinationSettler` | Unichain Sepolia (1301) | Solver pays the recipient here; records the fill |
+| `SnapfillReactive` | Reactive Lasna (5318007) | Subscribes to `Open` and `Filled`, matches them, requests the settlement callback |
+| `TestToken` (sfUSD) | both | Free testnet dollar token (6 decimals) for the demo |
+
+### Why a fill cannot be faked or short-changed
+
+- **The order ID is a hash of every order term**: chains, settlers, user, nonce, tokens, amounts,
+  recipient and deadline. `DestinationSettler` recomputes it from the terms the solver actually
+  honoured. A fill that pays less, pays someone else or uses the wrong chain gets a different ID,
+  matches no order and is never repaid (`test_fillWithChangedTerms_neverPays`).
+- **Only known contracts are heard.** The reactive contract subscribes to exactly one contract on each
+  chain and checks chain ID, emitter and topic again in `react()`
+  (`test_openFromUnknownContract_isIgnored`).
+- **Only our reactive contract can pay out.** `settle()` requires the Base callback proxy as caller
+  (`onlyServiceProvider`) and our reactive contract's address, which Reactive Network writes into the
+  first argument (`onlyCallbackSender`) (`test_settle_rejects*`).
+- **Paid at most once.** The reactive contract settles each order once and ignores repeated logs.
+  `settle()` is idempotent, so a retried or late callback pays nothing
+  (`test_duplicateFillLog_requestsOnce`, `test_originSettleIsIdempotent`, `test_retrySettlement_isSafe`).
+- **Either chain can be seen first.** Reactive reads each chain independently. A fill that arrives
+  before its order is held and settled as soon as the order appears
+  (`test_fillSeenBeforeOpen_isHeldThenSettled`).
+- **No stuck funds.** Fills are rejected after the deadline. After the deadline plus a grace period the
+  user can take a refund, and a settlement that arrives later pays nothing
+  (`test_refund_*`, `test_lateSettlementAfterRefund_paysNothing`).
+- **`react()` never reverts on unexpected logs.** Reverts are still billed, so it returns early.
+
+## Built on the official Reactive Omni stack
+
+Everything below was checked against Reactive's own documentation and repositories on 30 Nov 2026.
+
+| Piece | Version / value | Source |
+|---|---|---|
+| Contract library | `reactive-lib-omni` **v0.1.0** (`AbstractReactive`, `AbstractCallback`, `requestCallbackV_1_0`) | github.com/Reactive-Network/reactive-lib-omni |
+| Test harness | `reactive-test-lib` (omni branch) with the real Omni `system-smart-contracts` | github.com/Reactive-Network/reactive-test-lib |
+| Toolchain | Foundry, solc 0.8.29, `via_ir`, EVM `cancun` (as the test harness requires) | reactive-test-lib README |
+| Reactive network | Lasna testnet, chain 5318007, system contract `0x8888…8888` | dev.reactive.network/reactive-mainnet |
+| Base Sepolia callback proxy | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` | dev.reactive.network/origins-and-destinations |
+| Callback gas limit | 500,000 (the minimum is 100,000; the proxy keeps about 150,000 for its own accounting) | dev.reactive.network/debugging, `system-smart-contracts` defaults |
+
+## Tests
+
+```bash
+forge test -vv
+```
+
+22 tests run the full loop on the real Omni system contract and callback proxies, including one with
+**real fee accounting** (`test_fullLoop_meteredFees`): the reactive contract pays for `react()` and the
+origin settler pays for the callback from their own balances, ending with no debt.
+
+## Live run (Base Sepolia → Lasna → Unichain Sepolia)
+
+These steps run on Ubuntu, macOS or **WSL on Windows**.
+
+### 1. Install
+
+```bash
+curl -L https://foundry.paradigm.xyz | bash && source ~/.bashrc && foundryup
+git clone --recurse-submodules https://github.com/lahdlahd/snapfill && cd snapfill
+forge test
+```
+
+### 2. Wallet and funds
+
+Use a **new wallet used only for testnets**. Put its key in `.env` (copy `.env.example`). Never commit
+or share `.env`.
+
+| You need | Amount | How |
+|---|---|---|
+| Base Sepolia ETH | about 0.1 | any Base Sepolia faucet |
+| Unichain Sepolia ETH | about 0.02 | any Unichain Sepolia faucet, or bridge Sepolia ETH |
+| Lasna lREACT | about 5 | send 0.05 Base Sepolia ETH to the Lasna faucet (1 ETH → 100 lREACT), see below |
+
+```bash
+set -a; source .env; set +a
+cast send --rpc-url $BASE_SEPOLIA_RPC --private-key $PRIVATE_KEY $LASNA_FAUCET_ON_BASE_SEPOLIA --value 0.05ether
+cast balance --ether --rpc-url $LASNA_RPC $(cast wallet address --private-key $PRIVATE_KEY)
+```
+
+### 3. Deploy and run
+
+```bash
+./script/deploy.sh   # checks all three chain IDs first, then deploys and wires everything
+./script/smoke.sh    # one real order: open -> fill -> Reactive -> settle, with every tx hash and timing
+```
+
+`smoke.sh` can be run again for more orders. Each run is appended to `deployments/runs.csv`.
+
+### If it stalls
+
+```bash
+set -a; source .env; source deployments/testnet.env; set +a
+# What the reactive contract knows about the order (stage: 0 none, 1 opened, 2 fill held, 3 settling)
+cast call --rpc-url $LASNA_RPC $REACTIVE "orders(bytes32)(uint8,address,uint256,uint256)" <ORDER_ID>
+# Any unpaid fees block execution: both must be 0
+cast call --rpc-url $LASNA_RPC 0x8888888888888888888888888888888888888888 "debt(address)(uint256)" $REACTIVE
+cast call --rpc-url $BASE_SEPOLIA_RPC $BASE_SEPOLIA_CALLBACK_PROXY "debt(address)(uint256)" $ORIGIN_SETTLER
+# Top up: the reactive contract (lREACT on Lasna) or the origin settler (ETH on Base Sepolia)
+cast send --rpc-url $LASNA_RPC --private-key $PRIVATE_KEY 0x8888888888888888888888888888888888888888 "depositTo(address)" $REACTIVE --value 1ether
+cast send --rpc-url $BASE_SEPOLIA_RPC --private-key $PRIVATE_KEY $BASE_SEPOLIA_CALLBACK_PROXY "depositTo(address)" $ORIGIN_SETTLER --value 0.01ether
+# Re-send a settlement whose callback failed (safe: settle pays at most once)
+cast send --rpc-url $LASNA_RPC --private-key $PRIVATE_KEY $REACTIVE "retrySettlement(bytes32)" <ORDER_ID>
+```
+
+The reactive contract's page on https://lasna.reactscan.net shows whether it is active and lists its
+reactive transactions.
+
+## Honest limits
+
+- **Testnet only, test tokens only.** sfUSD has no value.
+- **One direction** (Base Sepolia → Unichain Sepolia) and one origin/destination settler pair.
+- **Acts before finality.** The reactive contract settles as soon as it sees the fill, as an intent
+  solver would. A reorg on Unichain Sepolia after settlement is not handled. This is the trade-off for
+  speed and is stated rather than hidden.
+- **The demo solver is our own wallet.** Any account can fill. Competitive solver markets are out of
+  scope.
+- **Not ERC-7683 compliant.** SNAPFILL follows the same open → fill → settle flow but uses its own
+  compact order format. ERC-7683 is still a draft.
+
+## Licence
+
+MIT
