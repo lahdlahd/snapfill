@@ -2,11 +2,12 @@
 // Follows one order across the three chains by polling each chain's RPC for the order's events.
 // Times are measured in the browser: when each event was first seen.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Hash, Hex } from "viem";
+import { toHex, type Hash, type Hex } from "viem";
 import { destinationSettlerAbi, originSettlerAbi, snapfillReactiveAbi } from "./abi";
 import { addr, clients } from "./config";
 
-export type Stage = { tx: Hash; at: number };
+/** `at` is NaN when the event's own moment was not seen; `note` then says how it was learned. */
+export type Stage = { tx: Hash; at: number; note?: string };
 
 export type Track = {
   orderId: Hex;
@@ -65,15 +66,25 @@ export function useOrderTrack() {
       }
     };
 
+    let fillGiveUp: number | undefined;
+    let fillSeenOnUnichain = false;
     loop(
-      () => !!t.filled || !!t.repaid,
+      () => fillSeenOnUnichain || (!!t.repaid && Date.now() > (fillGiveUp ??= Date.now() + 10_000)),
       async () => {
         const f = await clients.unichain.getLogs({ address: addr.destSettler, event: destinationSettlerAbi[0], args: { orderId }, fromBlock: from.unichain });
         if (!f[0]) return false;
-        t.filled = { tx: f[0].transactionHash, at: Date.now() };
+        fillSeenOnUnichain = true;
+        // Seen on Unichain itself. If the fill was already known from Reactive's record, keep that
+        // (its moment on Unichain was not observed in time) and only fill in the hash if missing.
+        if (!t.filled) t.filled = { tx: f[0].transactionHash, at: t.matched || t.repaid ? Number.NaN : Date.now(), note: "seen late on Unichain" };
         return true;
       },
     );
+    // The fill's transaction hash travels with Reactive's request (Lasna) and the repayment (Base). If
+    // Unichain's RPC answers slowly, take the hash from there instead of showing the fill as waiting.
+    const fillFromRecord = (fillTx: bigint | Hex, where: string) => {
+      if (!t.filled) t.filled = { tx: (typeof fillTx === "bigint" ? toHex(fillTx, { size: 32 }) : fillTx) as Hash, at: Number.NaN, note: `confirmed by ${where}` };
+    };
 
     loop(
       () => !!t.repaid,
@@ -81,6 +92,7 @@ export function useOrderTrack() {
         const r = await clients.base.getLogs({ address: addr.originSettler, event: originSettlerAbi[1], args: { orderId }, fromBlock: from.base });
         if (!r[0]) return false;
         t.repaid = { tx: r[0].transactionHash, at: Date.now() };
+        if (r[0].args.fillTxHash) fillFromRecord(r[0].args.fillTxHash, "the repayment on Base");
         return true;
       },
     );
@@ -100,7 +112,8 @@ export function useOrderTrack() {
             });
           if (!m[0]) return false;
           // Seen only after the repayment on Base: its own timing is unknown, so no time is shown.
-          t.matched = { tx: m[0].transactionHash, at: t.repaid ? Number.NaN : Date.now() };
+          t.matched = { tx: m[0].transactionHash, at: t.repaid ? Number.NaN : Date.now(), note: "seen after repayment" };
+          if (m[0].args.fillTxHash !== undefined) fillFromRecord(m[0].args.fillTxHash, "Reactive");
           t.lasnaUnreachable = false;
           return true;
         },

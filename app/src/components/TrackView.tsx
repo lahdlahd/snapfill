@@ -5,6 +5,7 @@ import type { Track } from "@/lib/useOrderTrack";
 
 type Station = {
   key: string;
+  note?: string;
   leg: "base" | "unichain" | "lasna";
   chain: string;
   title: string;
@@ -35,8 +36,8 @@ export function TrackView({ track }: { track?: Track }) {
 
   const stations: Station[] = [
     { key: "opened", leg: "base", chain: "Base Sepolia", title: "Order opened", at: track?.openedAt, tx: track?.openTx, link: txUrl.base },
-    { key: "filled", leg: "unichain", chain: "Unichain Sepolia", title: "Solver paid the recipient", at: track?.filled?.at, tx: track?.filled?.tx, link: txUrl.unichain },
-    { key: "matched", leg: "lasna", chain: "Reactive Lasna", title: "Reactive matched the fill", at: track?.matched?.at, tx: track?.matched?.tx, link: txUrl.lasna },
+    { key: "filled", leg: "unichain", chain: "Unichain Sepolia", title: "Solver paid the recipient", at: track?.filled?.at, tx: track?.filled?.tx, note: track?.filled?.note, link: txUrl.unichain },
+    { key: "matched", leg: "lasna", chain: "Reactive Lasna", title: "Reactive matched the fill", at: track?.matched?.at, tx: track?.matched?.tx, note: track?.matched?.note, link: txUrl.lasna },
     { key: "repaid", leg: "base", chain: "Base Sepolia", title: "Solver repaid", at: track?.repaid?.at, tx: track?.repaid?.tx, link: txUrl.base },
   ];
   const reached = stations.filter((s) => s.tx).length;
@@ -69,7 +70,7 @@ export function TrackView({ track }: { track?: Track }) {
               <span className="station-title">{s.title}</span>
               <span className="station-chain">{s.chain}</span>
               <span className="station-time">
-                {!track ? "" : timeKnown ? `+${secs(s.at! - track.openedAt)}${NB}s` : done ? "seen after repayment" : "waiting"}
+                {!track ? "" : timeKnown ? `+${secs(s.at! - track.openedAt)}${NB}s` : done ? (s.note ?? "not timed") : "waiting"}
               </span>
               {done && (
                 <a className="station-tx" href={s.link(s.tx!)} target="_blank" rel="noreferrer">
