@@ -23,21 +23,40 @@ LASNA_SCAN=https://lasna.reactscan.net/tx
 
 now_ms() { date +%s%3N; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
-send() { cast send --json --rpc-url "$1" --private-key "$PRIVATE_KEY" "${@:2}"; }
+# Public RPCs sit behind load balancers, so a transaction sent right after another can be given a stale
+# nonce ("nonce too low"). Wait and retry a few times; any other error stops the script.
+send() {
+  local out
+  for attempt in 1 2 3 4 5 6; do
+    if out=$(cast send --json --rpc-url "$1" --private-key "$PRIVATE_KEY" "${@:2}" 2>&1); then
+      echo "$out"; return 0
+    fi
+    if [[ "$out" == *"nonce too low"* || "$out" == *"replacement transaction underpriced"* || "$out" == *"already known"* ]]; then
+      sleep 2; continue
+    fi
+    echo "$out" >&2; return 1
+  done
+  echo "$out" >&2; return 1
+}
+uint_call() { cast call --rpc-url "$1" "${@:2}" | awk '{print $1}'; }
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 ME=$(cast wallet address --private-key "$PRIVATE_KEY")
 ORDER_TUPLE_T="(uint256,address,address,uint256,address,uint256,uint256,address,address,uint256,address,uint32)"
 
 say "Setup: test tokens and approvals"
-if (( $(cast call --rpc-url "$BASE_SEPOLIA_RPC" "$BASE_TOKEN" 'balanceOf(address)(uint256)' "$ME" | awk '{print $1}') < IN_AMOUNT )); then
-  send "$BASE_SEPOLIA_RPC" "$BASE_TOKEN" 'mint(address,uint256)' "$ME" 1000000000 >/dev/null
-  send "$BASE_SEPOLIA_RPC" "$BASE_TOKEN" 'approve(address,uint256)' "$ORIGIN_SETTLER" "$(cast max-uint)" >/dev/null
-fi
-if (( $(cast call --rpc-url "$UNICHAIN_SEPOLIA_RPC" "$UNI_TOKEN" 'balanceOf(address)(uint256)' "$ME" | awk '{print $1}') < OUT_AMOUNT )); then
-  send "$UNICHAIN_SEPOLIA_RPC" "$UNI_TOKEN" 'mint(address,uint256)' "$ME" 1000000000 >/dev/null
-  send "$UNICHAIN_SEPOLIA_RPC" "$UNI_TOKEN" 'approve(address,uint256)' "$DEST_SETTLER" "$(cast max-uint)" >/dev/null
-fi
+MAX=$(cast max-uint)
+# Balance and allowance are checked separately, so a half-finished earlier setup is completed.
+setup_token() { # rpc token spender min_amount label
+  if [[ $(uint_call "$1" "$2" 'balanceOf(address)(uint256)' "$ME") -lt $4 ]]; then
+    send "$1" "$2" 'mint(address,uint256)' "$ME" 1000000000 >/dev/null && echo "  minted 1,000 sfUSD on $5"
+  fi
+  if [[ $(python3 -c "print(int('$(uint_call "$1" "$2" 'allowance(address,address)(uint256)' "$ME" "$3")') < $4)") == True ]]; then
+    send "$1" "$2" 'approve(address,uint256)' "$3" "$MAX" >/dev/null && echo "  approved settler on $5"
+  fi
+}
+setup_token "$BASE_SEPOLIA_RPC" "$BASE_TOKEN" "$ORIGIN_SETTLER" "$IN_AMOUNT" "Base Sepolia"
+setup_token "$UNICHAIN_SEPOLIA_RPC" "$UNI_TOKEN" "$DEST_SETTLER" "$OUT_AMOUNT" "Unichain Sepolia"
 
 LASNA_FROM=$(cast block-number --rpc-url "$LASNA_RPC")
 BASE_FROM=$(cast block-number --rpc-url "$BASE_SEPOLIA_RPC")

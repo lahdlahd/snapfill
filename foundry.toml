@@ -10,3 +10,8 @@ optimizer_runs = 200
 
 [fmt]
 line_length = 110
+
+[lint]
+# Timestamps are used on purpose: order deadlines and refunds are in seconds, and the buildathon asks
+# for timestamps (not block counts) on Base Sepolia's 200ms blocks.
+exclude_lints = ["block-timestamp"]
