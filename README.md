@@ -15,18 +15,24 @@ off-chain relayer, keeper or oracle is involved.
 
 ## Measured on testnet
 
-20 real orders, one at a time, on 30 Nov 2026 ([full report with every transaction](docs/benchmarks/2026-11-30-20-orders.md)).
+20 real orders, one at a time, on 30 Nov 2026 ([full report with every transaction](docs/benchmarks/2026-11-30-20-orders-fast-solver.md)).
 **20 of 20 settled.**
 
 | Leg | Median | p90 | Min | Max |
 |---|---|---|---|---|
-| **Solver's fill confirmed on Unichain → solver repaid on Base** | **2.1 s** | **3.3 s** | 1.3 s | 3.5 s |
-| Solver's fill confirmed → Reactive settlement request on Lasna | 1.3 s | 2.6 s | 1.0 s | 2.6 s |
+| **Solver's fill confirmed on Unichain → solver repaid on Base** | **1.8 s** | **2.3 s** | 0.9 s | 2.6 s |
+| Same, timed from just before the fill was sent | 2.3 s | 2.8 s | 1.4 s | 3.1 s |
+| Solver's fill confirmed → Reactive settlement request on Lasna | 1.4 s | 1.9 s | 0.8 s | 2.4 s |
+| Order confirmed on Base → filled on Unichain (our solver bot) | 0.55 s | 0.72 s | 0.49 s | 1.2 s |
+| **Order sent → solver repaid (whole loop)** | **3.3 s** | **3.8 s** | 2.2 s | 4.5 s |
 
-On-chain cross-check: the settlement block on Base is a median of 1 s (max 2 s) after the fill block on
+On-chain cross-check: in every run the settlement block on Base is at most 1 s after the fill block on
 Unichain, by block timestamp. Times are wall clock on one machine, with events found by polling every
-200 ms, so they are upper bounds. The whole loop from order to repayment took a median of 11.1 s in this
-run; most of that is our demo solver noticing and filling the order, not settlement.
+200 ms, so they are upper bounds.
+
+An [earlier run of 20 orders](docs/benchmarks/2026-11-30-20-orders.md) with a slower first version of the
+solver also settled 20 of 20 (fill → repaid median 2.1 s; whole loop median 11.1 s, almost all of it the
+solver).
 
 ## Live deployment
 
