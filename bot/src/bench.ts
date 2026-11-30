@@ -6,11 +6,12 @@
 // Results go to deployments/benchmarks/<timestamp>/ as runs.json, runs.csv and summary.md.
 //
 //   npm run bench -- --runs 20
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { formatEther, maxUint256, nonceManager, parseEventLogs, type Hash, type Hex } from "viem";
 import { erc20Abi, originSettlerAbi, payableAbi, snapfillReactiveAbi } from "./abi.js";
-import { addr, base, explorers, num, pub, ROOT, solverAccount, userAccount, wallet } from "./config.js";
+import { findReactTx, writeReport, type Run } from "./report.js";
+import { addr, base, num, pub, ROOT, solverAccount, userAccount, wallet } from "./config.js";
 import { runSolver, type FillRecord } from "./solver.js";
 import { blockTimestamp, log, sendWithRetry, short, sleep, stats, waitReceipt } from "./util.js";
 
@@ -26,27 +27,6 @@ const GAP_MS = arg("gap", 2_000);
 const TIMEOUT_MS = arg("timeout", 120_000);
 const POLL_MS = num("BENCH_POLL_MS", 200);
 
-type Run = {
-  i: number;
-  ok: boolean;
-  error?: string;
-  orderId?: Hex;
-  openTx?: Hash;
-  fillTx?: Hash;
-  reactTx?: Hash;
-  settleTx?: Hash;
-  // wall clock, ms since epoch, all on this machine's clock
-  openSentAt?: number;
-  openConfirmedAt?: number;
-  fillConfirmedAt?: number;
-  reactSeenAt?: number;
-  settleSeenAt?: number;
-  // block timestamps, seconds
-  openBlockTs?: number;
-  fillBlockTs?: number;
-  reactBlockTs?: number;
-  settleBlockTs?: number;
-};
 
 const fills = new Map<Hex, FillRecord>();
 
@@ -168,6 +148,18 @@ async function runOne(i: number): Promise<Run> {
     log(`#${i}`, `TIMEOUT: ${run.error}`);
     return run;
   }
+  // The settlement was seen before the Lasna RPC returned the Reactive log. The Reactive transaction
+  // exists (nothing else can trigger the callback), so look up its hash for the record. No pickup time
+  // is recorded for this run, because the moment it was first visible is unknown.
+  for (let k = 0; k < 10 && !run.reactTx; k++) {
+    try {
+      run.reactTx = await findReactTx(orderId, lasnaFrom);
+    } catch {}
+    if (!run.reactTx) await sleep(1000);
+  }
+  if (run.reactTx && reactBlock === undefined) {
+    reactBlock = (await pub.lasna.getTransactionReceipt({ hash: run.reactTx }).catch(() => undefined))?.blockNumber;
+  }
   // Block timestamps are a secondary cross-check, read after the timing is done. Load-balanced public
   // RPCs can briefly not know a block that another node just returned, so these retry and may be absent.
   [run.openBlockTs, run.fillBlockTs, run.reactBlockTs, run.settleBlockTs] = await Promise.all([
@@ -183,82 +175,6 @@ async function runOne(i: number): Promise<Run> {
       `fill→settle ${run.settleSeenAt! - run.fillConfirmedAt!} ms, open→settle ${run.settleSeenAt! - run.openSentAt!} ms`,
   );
   return run;
-}
-
-function report(runs: Run[], startedAt: Date) {
-  const ok = runs.filter((r) => r.ok);
-  const d = (a?: number, b?: number) => (a !== undefined && b !== undefined ? b - a : undefined);
-  const col = (f: (r: Run) => number | undefined) => ok.map(f).filter((x): x is number => x !== undefined);
-  const legs = {
-    "Fill confirmed → Reactive request seen (Lasna)": stats(col((r) => d(r.fillConfirmedAt, r.reactSeenAt))),
-    "Fill confirmed → solver repaid (Base)": stats(col((r) => d(r.fillConfirmedAt, r.settleSeenAt))),
-    "Order confirmed → filled (solver bot)": stats(col((r) => d(r.openConfirmedAt, r.fillConfirmedAt))),
-    "Order sent → solver repaid (whole loop)": stats(col((r) => d(r.openSentAt, r.settleSeenAt))),
-  };
-  const blockLeg = stats(col((r) => (r.fillBlockTs !== undefined && r.settleBlockTs !== undefined ? r.settleBlockTs - r.fillBlockTs : undefined)));
-
-  const dir = resolve(ROOT, "deployments/benchmarks", startedAt.toISOString().replace(/[:.]/g, "-"));
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(resolve(dir, "runs.json"), JSON.stringify(runs, null, 2));
-  const head = "run,ok,order_id,open_tx,fill_tx,reactive_tx,settle_tx,fill_to_react_ms,fill_to_settle_ms,open_to_settle_ms,fill_to_settle_block_s,error";
-  const rows = runs.map((r) =>
-    [
-      r.i,
-      r.ok,
-      r.orderId ?? "",
-      r.openTx ?? "",
-      r.fillTx ?? "",
-      r.reactTx ?? "",
-      r.settleTx ?? "",
-      d(r.fillConfirmedAt, r.reactSeenAt) ?? "",
-      d(r.fillConfirmedAt, r.settleSeenAt) ?? "",
-      d(r.openSentAt, r.settleSeenAt) ?? "",
-      r.fillBlockTs !== undefined && r.settleBlockTs !== undefined ? r.settleBlockTs - r.fillBlockTs : "",
-      r.error ?? "",
-    ].join(","),
-  );
-  writeFileSync(resolve(dir, "runs.csv"), [head, ...rows].join("\n") + "\n");
-
-  const fmt = (s: ReturnType<typeof stats>) => (s ? `${s.median} | ${s.p90} | ${s.min} | ${s.max} | ${s.n}` : "– | – | – | – | 0");
-  const md = [
-    `# SNAPFILL latency benchmark`,
-    ``,
-    `- Started: ${startedAt.toISOString()}`,
-    `- Route: Base Sepolia (${base.id}) → Unichain Sepolia → Reactive Lasna → Base Sepolia`,
-    `- Orders: ${runs.length} opened, **${ok.length} settled**, ${runs.length - ok.length} failed`,
-    `- Order size: ${Number(IN_AMOUNT) / 1e6} sfUSD locked, ${Number(OUT_AMOUNT) / 1e6} sfUSD delivered`,
-    `- One order in flight at a time, ${GAP_MS} ms apart`,
-    ``,
-    `## Results (milliseconds, wall clock)`,
-    ``,
-    `| Leg | Median | p90 | Min | Max | n |`,
-    `|---|---|---|---|---|---|`,
-    ...Object.entries(legs).map(([k, s]) => `| ${k} | ${fmt(s)} |`),
-    ``,
-    `Block timestamps, fill block (Unichain) → settle block (Base), whole seconds: ${blockLeg ? `median ${blockLeg.median} s, p90 ${blockLeg.p90} s, max ${blockLeg.max} s` : "n/a"}`,
-    ``,
-    `## How this was measured`,
-    ``,
-    `- All wall-clock times are on one machine's clock. "Fill confirmed" is when the solver's fill receipt came back.`,
-    `- Reactive and settlement events are found by polling each chain's RPC every ${POLL_MS} ms, so each "seen" time can be`,
-    `  up to one polling interval plus one RPC round trip later than the event really happened. The real latency is`,
-    `  therefore at most what is shown here.`,
-    `- Block timestamps are whole seconds on both chains, so they are a coarse on-chain cross-check, not a precise measure.`,
-    ``,
-    `## Every run`,
-    ``,
-    `| # | Fill (Unichain) | Reactive (Lasna) | Settle (Base) | Fill → repaid |`,
-    `|---|---|---|---|---|`,
-    ...runs.map((r) =>
-      r.ok
-        ? `| ${r.i} | [${short(r.fillTx!)}](${explorers.unichain}${r.fillTx}) | [${short(r.reactTx!)}](${explorers.lasna}${r.reactTx}) | [${short(r.settleTx!)}](${explorers.base}${r.settleTx}) | ${d(r.fillConfirmedAt, r.settleSeenAt)} ms |`
-        : `| ${r.i} | ${r.fillTx ? `[${short(r.fillTx)}](${explorers.unichain}${r.fillTx})` : "–"} | ${r.reactTx ? `[${short(r.reactTx)}](${explorers.lasna}${r.reactTx})` : "–"} | – | failed: ${r.error} |`,
-    ),
-    ``,
-  ].join("\n");
-  writeFileSync(resolve(dir, "summary.md"), md);
-  console.log("\n" + md);
-  log("bench", `saved to ${dir}`);
 }
 
 async function main() {
@@ -289,7 +205,13 @@ async function main() {
   }
   ac.abort();
   await solverDone.catch(() => {});
-  report(runs, startedAt);
+  const dir = resolve(ROOT, "deployments/benchmarks", startedAt.toISOString().replace(/[:.]/g, "-"));
+  mkdirSync(dir, { recursive: true });
+  writeReport(
+    dir,
+    { startedAt: startedAt.toISOString(), inAmount: String(IN_AMOUNT), outAmount: String(OUT_AMOUNT), gapMs: GAP_MS, pollMs: POLL_MS },
+    runs,
+  );
 }
 
 main().catch((e) => {

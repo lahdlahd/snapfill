@@ -4,11 +4,14 @@
   "private": true,
   "description": "SNAPFILL solver bot and latency benchmark (Base Sepolia -> Unichain Sepolia, settled by Reactive Lasna)",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "solver": "tsx src/solver.ts",
     "bench": "tsx src/bench.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "report": "tsx src/report.ts"
   },
   "dependencies": {
     "dotenv": "17.2.3",
