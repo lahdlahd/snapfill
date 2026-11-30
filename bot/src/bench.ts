@@ -10,6 +10,7 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { formatEther, maxUint256, nonceManager, parseEventLogs, type Hash, type Hex } from "viem";
 import { erc20Abi, originSettlerAbi, payableAbi, snapfillReactiveAbi } from "./abi.js";
+import { FeeCache, LocalNonce } from "./fees.js";
 import { findReactTx, writeReport, type Run } from "./report.js";
 import { addr, base, num, pub, ROOT, solverAccount, userAccount, wallet } from "./config.js";
 import { runSolver, type FillRecord } from "./solver.js";
@@ -29,6 +30,10 @@ const POLL_MS = num("BENCH_POLL_MS", 200);
 
 
 const fills = new Map<Hex, FillRecord>();
+/** open() uses about 170k gas; a fixed limit skips eth_estimateGas. */
+const OPEN_GAS = 350_000n;
+let baseFees: FeeCache;
+let baseNonce: LocalNonce;
 
 async function preflight() {
   const me = userAccount.address;
@@ -86,8 +91,14 @@ async function runOne(i: number): Promise<Run> {
         abi: originSettlerAbi,
         functionName: "open",
         args: [addr.baseToken, IN_AMOUNT, addr.uniToken, OUT_AMOUNT, userAccount.address, deadline],
+        gas: OPEN_GAS,
+        nonce: baseNonce.take(),
+        ...baseFees.get(),
       }),
-    () => nonceManager.reset({ address: userAccount.address, chainId: base.id }),
+    () => {
+      nonceManager.reset({ address: userAccount.address, chainId: base.id });
+      return baseNonce.sync();
+    },
   );
   const openRcpt = await waitReceipt(pub.base, run.openTx);
   run.openConfirmedAt = Date.now();
@@ -107,33 +118,28 @@ async function runOne(i: number): Promise<Run> {
       const f = fills.get(orderId);
       if (f && !run.fillTx) {
         run.fillTx = f.fillTx;
+        run.fillSentAt = f.fillSentAt;
         run.fillConfirmedAt = f.fillConfirmedAt;
         fillBlock = f.fillBlock;
       }
-      if (run.fillTx && !run.reactTx) {
-        const r = await pub.lasna.getLogs({
-          address: addr.reactive,
-          event: snapfillReactiveAbi[0],
-          args: { orderId },
-          fromBlock: lasnaFrom,
-        });
-        if (r[0]) {
-          run.reactSeenAt = Date.now();
+      if (run.fillTx) {
+        // Lasna and Base are polled in parallel: one round trip per cycle.
+        const [r, st] = await Promise.all([
+          run.reactTx
+            ? Promise.resolve([])
+            : pub.lasna.getLogs({ address: addr.reactive, event: snapfillReactiveAbi[0], args: { orderId }, fromBlock: lasnaFrom }),
+          pub.base.getLogs({ address: addr.originSettler, event: originSettlerAbi[1], args: { orderId }, fromBlock: baseFrom }),
+        ]);
+        const now = Date.now();
+        if (r[0] && !run.reactTx) {
+          run.reactSeenAt = now;
           run.reactTx = r[0].transactionHash;
           reactBlock = r[0].blockNumber;
         }
-      }
-      if (run.fillTx) {
-        const s = await pub.base.getLogs({
-          address: addr.originSettler,
-          event: originSettlerAbi[1],
-          args: { orderId },
-          fromBlock: baseFrom,
-        });
-        if (s[0]) {
-          run.settleSeenAt = Date.now();
-          run.settleTx = s[0].transactionHash;
-          settleBlock = s[0].blockNumber;
+        if (st[0]) {
+          run.settleSeenAt = now;
+          run.settleTx = st[0].transactionHash;
+          settleBlock = st[0].blockNumber;
           break;
         }
       }
@@ -172,7 +178,8 @@ async function runOne(i: number): Promise<Run> {
   log(
     `#${i}`,
     `settled: fill→react ${run.reactSeenAt ? run.reactSeenAt - run.fillConfirmedAt! : "?"} ms, ` +
-      `fill→settle ${run.settleSeenAt! - run.fillConfirmedAt!} ms, open→settle ${run.settleSeenAt! - run.openSentAt!} ms`,
+      `fill→settle ${run.settleSeenAt! - run.fillConfirmedAt!} ms (from submit ${run.settleSeenAt! - run.fillSentAt!} ms), ` +
+        `open→settle ${run.settleSeenAt! - run.openSentAt!} ms`,
   );
   return run;
 }
@@ -180,6 +187,10 @@ async function runOne(i: number): Promise<Run> {
 async function main() {
   const startedAt = new Date();
   await preflight();
+  baseFees = new FeeCache(pub.base, "Base");
+  await baseFees.start();
+  baseNonce = new LocalNonce(pub.base, userAccount.address);
+  await baseNonce.sync();
 
   const ac = new AbortController();
   let ready!: () => void;
@@ -197,6 +208,7 @@ async function main() {
     try {
       runs.push(await runOne(i));
     } catch (e) {
+      await baseNonce.sync().catch(() => {});
       const msg = String((e as Error).message).split("\n")[0];
       log(`#${i}`, `error: ${msg}`);
       runs.push({ i, ok: false, error: msg });
@@ -204,6 +216,7 @@ async function main() {
     if (i < RUNS && !stop) await sleep(GAP_MS);
   }
   ac.abort();
+  baseFees.stop();
   await solverDone.catch(() => {});
   const dir = resolve(ROOT, "deployments/benchmarks", startedAt.toISOString().replace(/[:.]/g, "-"));
   mkdirSync(dir, { recursive: true });

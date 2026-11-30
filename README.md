@@ -164,6 +164,15 @@ The solver watches `Open` on Base Sepolia and fills on Unichain Sepolia. It chec
 right settlers and tokens, enough time before the deadline, and it never pays out more than the order
 locks. It does not repay itself. That is done by the Reactive contract.
 
+It is built to react quickly:
+
+- **One round trip to spot an order.** Every 150 ms it asks Base Sepolia for new `Open` logs and the
+  block height in parallel. The log window overlaps the last 10 blocks, so a lagging RPC node cannot
+  make it miss an order (orders are de-duplicated by ID).
+- **One round trip to fill.** Fees are refreshed in the background, the gas limit is fixed and nonces
+  are tracked locally, so a fill is a single `eth_sendRawTransaction`. There is no "already filled?"
+  read first: the settler rejects a second fill.
+
 The benchmark runs the solver in the same process and writes `runs.json`, `runs.csv` and `summary.md`
 to `deployments/benchmarks/<time>/`. The summary reports, for each leg, the median, 90th percentile,
 minimum and maximum, plus a link to every transaction:
@@ -172,12 +181,14 @@ minimum and maximum, plus a link to every transaction:
 |---|---|---|
 | Reactive pickup | solver's fill confirmed (Unichain) | settlement requested (Lasna) |
 | **Solver repaid** | solver's fill confirmed (Unichain) | `Settled` on Base Sepolia |
+| Solver repaid, strict | just before the fill is sent | `Settled` on Base Sepolia |
 | Solver speed | order confirmed (Base) | fill confirmed (Unichain) |
 | Whole loop | order sent (Base) | `Settled` on Base Sepolia |
 
 Times are measured on one clock. Events are found by polling every 200 ms, so each figure is an upper
 bound. Optional settings in `.env`: `SOLVER_PRIVATE_KEY` and `SOLVER_REPAY_ADDRESS` (separate solver
-wallet), `SOLVER_MIN_FEE_BPS`, `SOLVER_POLL_MS`, `BENCH_POLL_MS`. Public RPCs can rate-limit; a
+wallet), `SOLVER_MIN_FEE_BPS`, `SOLVER_POLL_MS` (150), `SOLVER_FILL_GAS` (250000),
+`SOLVER_OVERLAP_BLOCKS` (10), `BENCH_POLL_MS` (200). Public RPCs can rate-limit; a
 private RPC URL in `.env` reduces that.
 
 ### If it stalls

@@ -6,7 +6,13 @@
 import { maxUint256, nonceManager, parseEventLogs, type Address, type Hash, type Hex, type Log } from "viem";
 import { destinationSettlerAbi, erc20Abi, originSettlerAbi } from "./abi.js";
 import { addr, base, explorers, num, pub, solverAccount, solverRepayTo, unichain, wallet } from "./config.js";
+import { FeeCache, LocalNonce } from "./fees.js";
 import { log, sendWithRetry, short, sleep, waitReceipt } from "./util.js";
+
+/** Gas limit for fill(): it uses about 110k; a fixed limit skips eth_estimateGas on every fill. */
+const FILL_GAS = BigInt(num("SOLVER_FILL_GAS", 250_000));
+/** Blocks re-scanned on every poll, so an order is not missed when a lagging RPC node answers. */
+const OVERLAP_BLOCKS = BigInt(num("SOLVER_OVERLAP_BLOCKS", 10));
 
 export type Order = {
   originChainId: bigint;
@@ -27,7 +33,7 @@ export type FillRecord = {
   orderId: Hex;
   openTx: Hash;
   openSeenAt: number; // ms, when the bot first saw the Open log
-  fillSentAt: number; // ms, when the fill was submitted
+  fillSentAt: number; // ms, just before the fill was submitted
   fillConfirmedAt: number; // ms, when the fill receipt came back
   fillTx: Hash;
   fillBlock: bigint;
@@ -89,14 +95,22 @@ async function ensureInventory(minAmount: bigint) {
 }
 
 export async function runSolver(opts: SolverOptions = {}) {
-  const pollMs = opts.pollMs ?? num("SOLVER_POLL_MS", 250);
+  const pollMs = opts.pollMs ?? num("SOLVER_POLL_MS", 150);
   const minFeeBps = opts.minFeeBps ?? num("SOLVER_MIN_FEE_BPS", 0);
   const minSecondsLeft = opts.minSecondsLeft ?? num("SOLVER_MIN_SECONDS_LEFT", 15);
 
   await ensureInventory(1_000_000_000n);
-  let next = opts.fromBlock ?? (await pub.base.getBlockNumber()) + 1n;
+  const fees = new FeeCache(pub.unichain, "Unichain");
+  await fees.start();
+  const nonce = new LocalNonce(pub.unichain, solverAccount.address);
+  await nonce.sync();
+
+  // Every poll asks for logs from `from` to the latest block, and the block number, in parallel: one
+  // round trip. `from` trails the head by OVERLAP_BLOCKS, so a node that is a few blocks behind on the
+  // log query cannot make the solver skip an order. Orders are de-duplicated by ID.
+  let from = opts.fromBlock ?? (await pub.base.getBlockNumber());
   const handled = new Set<Hex>();
-  log("solver", `watching OriginSettler ${addr.originSettler} on Base Sepolia from block ${next}`);
+  log("solver", `watching OriginSettler ${addr.originSettler} on Base Sepolia from block ${from}`);
   log("solver", `filling on Unichain Sepolia as ${solverAccount.address}, repaid to ${solverRepayTo}`);
   opts.onReady?.();
 
@@ -105,28 +119,24 @@ export async function runSolver(opts: SolverOptions = {}) {
 
   while (!opts.signal?.aborted) {
     try {
-      const head = await pub.base.getBlockNumber();
-      if (head >= next) {
-        const logs = await pub.base.getLogs({
-          address: addr.originSettler,
-          event: originSettlerAbi[0],
-          fromBlock: next,
-          toBlock: head,
-        });
-        const seenAt = Date.now();
-        next = head + 1n;
-        for (const l of logs) {
-          const orderId = l.args.orderId as Hex;
-          if (handled.has(orderId)) continue;
-          handled.add(orderId);
-          queue = queue.then(() => fillOne(l as unknown as Log & { args: { orderId: Hex; order: Order } }, seenAt));
-        }
+      const [logs, head] = await Promise.all([
+        pub.base.getLogs({ address: addr.originSettler, event: originSettlerAbi[0], fromBlock: from, toBlock: "latest" }),
+        pub.base.getBlockNumber(),
+      ]);
+      const seenAt = Date.now();
+      for (const l of logs) {
+        const orderId = l.args.orderId as Hex;
+        if (handled.has(orderId)) continue;
+        handled.add(orderId);
+        queue = queue.then(() => fillOne(l as unknown as Log & { args: { orderId: Hex; order: Order } }, seenAt));
       }
+      if (head - OVERLAP_BLOCKS > from) from = head - OVERLAP_BLOCKS;
     } catch (e) {
       log("solver", `poll error (will retry): ${String((e as Error).message).split("\n")[0]}`);
     }
     await sleep(pollMs);
   }
+  fees.stop();
 
   async function fillOne(l: Log & { args: { orderId: Hex; order: Order } }, seenAt: number) {
     const { orderId, order } = l.args;
@@ -138,17 +148,9 @@ export async function runSolver(opts: SolverOptions = {}) {
     }
     log("order", `${short(orderId)} seen: ${Number(order.inputAmount) / 1e6} sfUSD locked, pay ${Number(order.outputAmount) / 1e6}`);
     try {
-      const filledBy = await pub.unichain.readContract({
-        address: addr.destSettler,
-        abi: destinationSettlerAbi,
-        functionName: "filledBy",
-        args: [orderId],
-      });
-      if (filledBy !== "0x0000000000000000000000000000000000000000") {
-        log("skip", `${short(orderId)} already filled by ${filledBy}`);
-        opts.onSkip?.(orderId, "already filled");
-        return;
-      }
+      // No "already filled?" pre-check: the settler rejects a second fill, and skipping the read
+      // saves a round trip. Fees come from the background cache and the gas limit is fixed, so this
+      // is a single eth_sendRawTransaction.
       const fillSentAt = Date.now();
       const hash = await sendWithRetry(
         () =>
@@ -157,8 +159,14 @@ export async function runSolver(opts: SolverOptions = {}) {
             abi: destinationSettlerAbi,
             functionName: "fill",
             args: [order, solverRepayTo],
+            gas: FILL_GAS,
+            nonce: nonce.take(),
+            ...fees.get(),
           }),
-        () => nonceManager.reset({ address: solverAccount.address, chainId: unichain.id }),
+        () => {
+          nonceManager.reset({ address: solverAccount.address, chainId: unichain.id });
+          return nonce.sync();
+        },
       );
       const receipt = await waitReceipt(pub.unichain, hash);
       const fillConfirmedAt = Date.now();
@@ -175,6 +183,8 @@ export async function runSolver(opts: SolverOptions = {}) {
         fillBlock: receipt.blockNumber,
       });
     } catch (e) {
+      // A send that never reached the chain would leave a gap in the local nonce sequence.
+      await nonce.sync().catch(() => {});
       log("error", `${short(orderId)} fill failed: ${String((e as Error).message).split("\n")[0]}`);
       opts.onSkip?.(orderId, "fill failed");
     }

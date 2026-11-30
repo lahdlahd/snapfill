@@ -86,10 +86,12 @@ export const solverRepayTo = (process.env.SOLVER_REPAY_ADDRESS || solverAccount.
 
 const transport = (c: Chain) => http(c.rpcUrls.default.http[0], { retryCount: 3, retryDelay: 300 });
 
+// cacheTime 0: viem otherwise caches the block number for up to 4 s, which delays order detection.
+const fast = { cacheTime: 0, pollingInterval: 100 } as const;
 export const pub = {
-  base: createPublicClient({ chain: base, transport: transport(base) }),
-  unichain: createPublicClient({ chain: unichain, transport: transport(unichain) }),
-  lasna: createPublicClient({ chain: lasna, transport: transport(lasna) }),
+  base: createPublicClient({ chain: base, transport: transport(base), ...fast }),
+  unichain: createPublicClient({ chain: unichain, transport: transport(unichain), ...fast }),
+  lasna: createPublicClient({ chain: lasna, transport: transport(lasna), ...fast }),
 };
 
 export const wallet = {

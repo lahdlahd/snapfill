@@ -13,14 +13,14 @@ export const short = (h: string) => `${h.slice(0, 6)}…${h.slice(-4)}`;
 const RETRYABLE = [/nonce too low/i, /replacement transaction underpriced/i, /already known/i, /nonce has already been used/i];
 
 /** Retries a transaction send when a load-balanced RPC reports a stale nonce. */
-export async function sendWithRetry(send: () => Promise<Hash>, onRetry?: () => void): Promise<Hash> {
+export async function sendWithRetry(send: () => Promise<Hash>, onRetry?: () => void | Promise<void>): Promise<Hash> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await send();
     } catch (e) {
       const text = String((e as Error)?.message ?? e);
       if (attempt >= 6 || !RETRYABLE.some((r) => r.test(text))) throw e;
-      onRetry?.();
+      await onRetry?.();
       await sleep(400 * attempt);
     }
   }

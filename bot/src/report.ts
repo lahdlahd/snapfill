@@ -21,7 +21,8 @@ export type Run = {
   // wall clock, ms since epoch, all on the benchmark machine's clock
   openSentAt?: number;
   openConfirmedAt?: number;
-  fillConfirmedAt?: number;
+  fillSentAt?: number; // just before the solver submitted its fill
+  fillConfirmedAt?: number; // when the fill receipt came back (Unichain can return preconfirmed receipts)
   reactSeenAt?: number; // only set when the Reactive log was seen before the settlement
   settleSeenAt?: number;
   // block timestamps, seconds
@@ -48,6 +49,7 @@ export function writeReport(dir: string, meta: Meta, runs: Run[]) {
   const legs = {
     "Fill confirmed → Reactive request seen (Lasna)": stats(col((r) => d(r.fillConfirmedAt, r.reactSeenAt))),
     "Fill confirmed → solver repaid (Base)": stats(col((r) => d(r.fillConfirmedAt, r.settleSeenAt))),
+    "Fill submitted → solver repaid (Base)": stats(col((r) => d(r.fillSentAt, r.settleSeenAt))),
     "Order confirmed → filled (solver bot)": stats(col((r) => d(r.openConfirmedAt, r.fillConfirmedAt))),
     "Order sent → solver repaid (whole loop)": stats(col((r) => d(r.openSentAt, r.settleSeenAt))),
   };
@@ -57,7 +59,7 @@ export function writeReport(dir: string, meta: Meta, runs: Run[]) {
 
   writeFileSync(resolve(dir, "runs.json"), JSON.stringify({ meta, runs }, null, 2));
   const head =
-    "run,ok,order_id,open_tx,fill_tx,reactive_tx,settle_tx,fill_to_react_ms,fill_to_settle_ms,open_to_settle_ms,fill_to_settle_block_s,error";
+    "run,ok,order_id,open_tx,fill_tx,reactive_tx,settle_tx,fill_to_react_ms,fill_to_settle_ms,fill_sent_to_settle_ms,open_to_settle_ms,fill_to_settle_block_s,error";
   const rows = runs.map((r) =>
     [
       r.i,
@@ -69,6 +71,7 @@ export function writeReport(dir: string, meta: Meta, runs: Run[]) {
       r.settleTx ?? "",
       d(r.fillConfirmedAt, r.reactSeenAt) ?? "",
       d(r.fillConfirmedAt, r.settleSeenAt) ?? "",
+      d(r.fillSentAt, r.settleSeenAt) ?? "",
       d(r.openSentAt, r.settleSeenAt) ?? "",
       r.fillBlockTs !== undefined && r.settleBlockTs !== undefined ? r.settleBlockTs - r.fillBlockTs : "",
       r.error ?? "",
@@ -98,7 +101,8 @@ export function writeReport(dir: string, meta: Meta, runs: Run[]) {
     ``,
     `## How this was measured`,
     ``,
-    `- All wall-clock times are on one machine's clock. "Fill confirmed" is when the solver's fill receipt came back.`,
+    `- All wall-clock times are on one machine's clock. "Fill confirmed" is when the solver's fill receipt came back;`,
+    `  "Fill submitted" is just before the fill was sent, so it also counts the time for Unichain to include it.`,
     `- Reactive and settlement events are found by polling each chain's RPC every ${meta.pollMs} ms, so each "seen" time`,
     `  can be up to one polling interval plus one RPC round trip later than the event really happened. The real`,
     `  latency is therefore at most what is shown here.`,
