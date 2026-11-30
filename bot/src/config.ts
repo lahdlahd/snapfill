@@ -66,8 +66,19 @@ export const explorers = {
 
 // The nonce manager hands out nonces locally, so back-to-back transactions never reuse a stale nonce
 // from a load-balanced public RPC.
-const userKey = need("PRIVATE_KEY") as Hex;
-const solverKey = (process.env.SOLVER_PRIVATE_KEY || userKey) as Hex;
+/** Accepts a key with or without 0x, surrounding quotes, spaces or a Windows line ending (as cast does). */
+function privateKey(name: string, raw: string): Hex {
+  const k = raw.trim().replace(/^["']|["']$/g, "").trim().replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(k)) {
+    throw new Error(
+      `${name} in .env is not a valid private key: expected 64 hex characters (optionally starting with 0x), ` +
+        `got ${k.length} characters${/[^0-9a-fA-F]/.test(k) ? " including non-hex characters" : ""}. The key itself is not printed.`,
+    );
+  }
+  return `0x${k}`;
+}
+const userKey = privateKey("PRIVATE_KEY", need("PRIVATE_KEY"));
+const solverKey = process.env.SOLVER_PRIVATE_KEY ? privateKey("SOLVER_PRIVATE_KEY", process.env.SOLVER_PRIVATE_KEY) : userKey;
 export const userAccount = privateKeyToAccount(userKey, { nonceManager });
 export const solverAccount =
   solverKey === userKey ? userAccount : privateKeyToAccount(solverKey, { nonceManager });
