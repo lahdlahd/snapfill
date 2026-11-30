@@ -53,7 +53,9 @@ export function TrackView({ track }: { track?: Track }) {
         {running && track.filled && !track.repaid && "Filled. Waiting for Reactive to repay the solver on Base…"}
         {track?.repaid &&
           `Repaid ${secs(track.repaid.at - track.openedAt)}${NB}s after your order opened` +
-            (track.filled ? `, ${secs(track.repaid.at - track.filled.at)}${NB}s after the fill was seen.` : ".")}
+            (track.filled && track.repaid.at > track.filled.at
+              ? `, ${secs(track.repaid.at - track.filled.at)}${NB}s after the fill was seen.`
+              : ".")}
         {track?.timedOut && "Not settled within 3 minutes. Check that the solver is running; your order can be refunded after its deadline."}
       </p>
 

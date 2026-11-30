@@ -21,7 +21,7 @@ export type Track = {
 
 export type StartBlocks = { base: bigint; unichain: bigint; lasna?: bigint };
 
-const POLL_MS = 300;
+const POLL_MS = 250;
 const TIMEOUT_MS = 180_000;
 
 /** Block numbers to start searching from, a little behind the head in case an RPC node lags. */
@@ -44,57 +44,68 @@ export function useOrderTrack() {
     const t: Track = { orderId, openTx, openedAt, lasnaUnreachable: from.lasna === undefined };
     setTrack({ ...t });
 
-    (async () => {
-      while (run.current === id && !t.repaid) {
+    // Each chain is polled on its own loop, so a slow RPC on one chain (often Lasna) cannot delay
+    // noticing an event on another. Loops stop once their event is found, the order is repaid, or the
+    // tracker times out.
+    const live = () => run.current === id && !t.timedOut;
+    const publish = () => {
+      if (run.current === id) setTrack({ ...t });
+    };
+    const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+    const loop = async (done: () => boolean, check: () => Promise<boolean>) => {
+      while (live() && !done()) {
         if (Date.now() - openedAt > TIMEOUT_MS) {
           t.timedOut = true;
-          setTrack({ ...t });
+          publish();
           return;
         }
-        const [f, m, r] = await Promise.all([
-          t.filled
-            ? undefined
-            : clients.unichain
-                .getLogs({ address: addr.destSettler, event: destinationSettlerAbi[0], args: { orderId }, fromBlock: from.unichain })
-                .catch(() => undefined),
-          t.matched || from.lasna === undefined
-            ? undefined
-            : clients.lasna
-                .getLogs({ address: addr.reactive, event: snapfillReactiveAbi[0], args: { orderId }, fromBlock: from.lasna })
-                .catch(() => {
-                  t.lasnaUnreachable = true;
-                  return undefined;
-                }),
-          clients.base
-            .getLogs({ address: addr.originSettler, event: originSettlerAbi[1], args: { orderId }, fromBlock: from.base })
-            .catch(() => undefined),
-        ]);
-        const now = Date.now();
-        if (f?.[0] && !t.filled) t.filled = { tx: f[0].transactionHash, at: now };
-        if (m?.[0] && !t.matched) {
-          t.matched = { tx: m[0].transactionHash, at: now };
-          t.lasnaUnreachable = false;
-        }
-        if (r?.[0] && !t.repaid) t.repaid = { tx: r[0].transactionHash, at: now };
-        setTrack({ ...t });
-        if (!t.repaid) await new Promise((res) => setTimeout(res, POLL_MS));
+        if (await check().catch(() => false)) publish();
+        else await sleep(POLL_MS);
       }
+    };
 
-      // Repaid before the Lasna RPC returned the Reactive log: fetch its hash for the record.
-      // Its "seen" time is not known, so the station shows the hash without a time.
-      for (let k = 0; k < 10 && run.current === id && !t.matched && from.lasna !== undefined; k++) {
-        const m = await clients.lasna
-          .getLogs({ address: addr.reactive, event: snapfillReactiveAbi[0], args: { orderId }, fromBlock: from.lasna })
-          .catch(() => undefined);
-        if (m?.[0]) {
-          t.matched = { tx: m[0].transactionHash, at: Number.NaN };
+    loop(
+      () => !!t.filled || !!t.repaid,
+      async () => {
+        const f = await clients.unichain.getLogs({ address: addr.destSettler, event: destinationSettlerAbi[0], args: { orderId }, fromBlock: from.unichain });
+        if (!f[0]) return false;
+        t.filled = { tx: f[0].transactionHash, at: Date.now() };
+        return true;
+      },
+    );
+
+    loop(
+      () => !!t.repaid,
+      async () => {
+        const r = await clients.base.getLogs({ address: addr.originSettler, event: originSettlerAbi[1], args: { orderId }, fromBlock: from.base });
+        if (!r[0]) return false;
+        t.repaid = { tx: r[0].transactionHash, at: Date.now() };
+        return true;
+      },
+    );
+
+    if (from.lasna !== undefined) {
+      const lasnaFrom = from.lasna;
+      let repaidAt: number | undefined;
+      loop(
+        // Keep looking for the Reactive transaction for up to 10 s after repayment, for the record.
+        () => !!t.matched || (!!t.repaid && Date.now() - (repaidAt ??= Date.now()) > 10_000),
+        async () => {
+          const m = await clients.lasna
+            .getLogs({ address: addr.reactive, event: snapfillReactiveAbi[0], args: { orderId }, fromBlock: lasnaFrom })
+            .catch((e) => {
+              t.lasnaUnreachable = true;
+              throw e;
+            });
+          if (!m[0]) return false;
+          // Seen only after the repayment on Base: its own timing is unknown, so no time is shown.
+          t.matched = { tx: m[0].transactionHash, at: t.repaid ? Number.NaN : Date.now() };
           t.lasnaUnreachable = false;
-          setTrack({ ...t });
-          break;
-        }
-        await new Promise((res) => setTimeout(res, 1000));
-      }
-    })();
+          return true;
+        },
+      );
+    }
   }, []);
 
   useEffect(
