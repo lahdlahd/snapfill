@@ -13,9 +13,34 @@ SNAPFILL makes the check a Reactive contract. It watches both chains, matches ea
 order it claims to fill, and pays the solver back on the origin chain through a Reactive callback. No
 off-chain relayer, keeper or oracle is involved.
 
-> Status: the core loop runs live on Base Sepolia, Reactive Lasna and Unichain Sepolia (first run
-> 30 Nov 2026: solver repaid 2.3 s after filling). A solver bot and a latency benchmark are in `bot/`.
-> Latency figures here come from real benchmark runs only.
+## Measured on testnet
+
+20 real orders, one at a time, on 30 Nov 2026 ([full report with every transaction](docs/benchmarks/2026-11-30-20-orders.md)).
+**20 of 20 settled.**
+
+| Leg | Median | p90 | Min | Max |
+|---|---|---|---|---|
+| **Solver's fill confirmed on Unichain → solver repaid on Base** | **2.1 s** | **3.3 s** | 1.3 s | 3.5 s |
+| Solver's fill confirmed → Reactive settlement request on Lasna | 1.3 s | 2.6 s | 1.0 s | 2.6 s |
+
+On-chain cross-check: the settlement block on Base is a median of 1 s (max 2 s) after the fill block on
+Unichain, by block timestamp. Times are wall clock on one machine, with events found by polling every
+200 ms, so they are upper bounds. The whole loop from order to repayment took a median of 11.1 s in this
+run; most of that is our demo solver noticing and filling the order, not settlement.
+
+## Live deployment
+
+| Contract | Chain | Address |
+|---|---|---|
+| `SnapfillReactive` | Reactive Lasna (5318007) | [`0x6266733C48fD7F114F68eEeb2f063063a755bf21`](https://lasna.reactscan.net/address/0x6266733C48fD7F114F68eEeb2f063063a755bf21) |
+| `OriginSettler` | Base Sepolia (84532) | [`0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d`](https://sepolia.basescan.org/address/0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d) |
+| `TestToken` (sfUSD) | Base Sepolia | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.basescan.org/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
+| `DestinationSettler` | Unichain Sepolia (1301) | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.uniscan.xyz/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
+| `TestToken` (sfUSD) | Unichain Sepolia | [`0x6266733C48fD7F114F68eEeb2f063063a755bf21`](https://sepolia.uniscan.xyz/address/0x6266733C48fD7F114F68eEeb2f063063a755bf21) |
+
+Some addresses repeat across chains because the deployer wallet's nonce started at 0 on each chain.
+The callback that pays the solver is delivered by Reactive's Base Sepolia callback proxy
+`0x476F44b11F5C942c58f4c8E3d0300E5710743585`.
 
 ## How it works
 
