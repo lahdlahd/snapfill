@@ -40,6 +40,7 @@ export type SolverOptions = {
   fromBlock?: bigint;
   onFill?: (r: FillRecord) => void;
   onSkip?: (orderId: Hex, reason: string) => void;
+  onReady?: () => void; // called once inventory is set up and the bot is watching
   signal?: AbortSignal;
 };
 
@@ -97,6 +98,7 @@ export async function runSolver(opts: SolverOptions = {}) {
   const handled = new Set<Hex>();
   log("solver", `watching OriginSettler ${addr.originSettler} on Base Sepolia from block ${next}`);
   log("solver", `filling on Unichain Sepolia as ${solverAccount.address}, repaid to ${solverRepayTo}`);
+  opts.onReady?.();
 
   // Fills are sent one at a time so the Unichain nonce sequence stays simple.
   let queue: Promise<void> = Promise.resolve();

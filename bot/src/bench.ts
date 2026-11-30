@@ -12,7 +12,7 @@ import { formatEther, maxUint256, nonceManager, parseEventLogs, type Hash, type 
 import { erc20Abi, originSettlerAbi, payableAbi, snapfillReactiveAbi } from "./abi.js";
 import { addr, base, explorers, num, pub, ROOT, solverAccount, userAccount, wallet } from "./config.js";
 import { runSolver, type FillRecord } from "./solver.js";
-import { log, sendWithRetry, short, sleep, stats, waitReceipt } from "./util.js";
+import { blockTimestamp, log, sendWithRetry, short, sleep, stats, waitReceipt } from "./util.js";
 
 const arg = (name: string, fallback: number) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -121,39 +121,45 @@ async function runOne(i: number): Promise<Run> {
   const until = Date.now() + TIMEOUT_MS;
   let reactBlock: bigint | undefined;
   let settleBlock: bigint | undefined;
+  let fillBlock: bigint | undefined;
   while (Date.now() < until) {
-    const f = fills.get(orderId);
-    if (f && !run.fillTx) {
-      run.fillTx = f.fillTx;
-      run.fillConfirmedAt = f.fillConfirmedAt;
-      run.fillBlockTs = Number((await pub.unichain.getBlock({ blockNumber: f.fillBlock })).timestamp);
-    }
-    if (run.fillTx && !run.reactTx) {
-      const r = await pub.lasna.getLogs({
-        address: addr.reactive,
-        event: snapfillReactiveAbi[0],
-        args: { orderId },
-        fromBlock: lasnaFrom,
-      });
-      if (r[0]) {
-        run.reactSeenAt = Date.now();
-        run.reactTx = r[0].transactionHash;
-        reactBlock = r[0].blockNumber;
+    try {
+      const f = fills.get(orderId);
+      if (f && !run.fillTx) {
+        run.fillTx = f.fillTx;
+        run.fillConfirmedAt = f.fillConfirmedAt;
+        fillBlock = f.fillBlock;
       }
-    }
-    if (run.fillTx) {
-      const s = await pub.base.getLogs({
-        address: addr.originSettler,
-        event: originSettlerAbi[1],
-        args: { orderId },
-        fromBlock: baseFrom,
-      });
-      if (s[0]) {
-        run.settleSeenAt = Date.now();
-        run.settleTx = s[0].transactionHash;
-        settleBlock = s[0].blockNumber;
-        break;
+      if (run.fillTx && !run.reactTx) {
+        const r = await pub.lasna.getLogs({
+          address: addr.reactive,
+          event: snapfillReactiveAbi[0],
+          args: { orderId },
+          fromBlock: lasnaFrom,
+        });
+        if (r[0]) {
+          run.reactSeenAt = Date.now();
+          run.reactTx = r[0].transactionHash;
+          reactBlock = r[0].blockNumber;
+        }
       }
+      if (run.fillTx) {
+        const s = await pub.base.getLogs({
+          address: addr.originSettler,
+          event: originSettlerAbi[1],
+          args: { orderId },
+          fromBlock: baseFrom,
+        });
+        if (s[0]) {
+          run.settleSeenAt = Date.now();
+          run.settleTx = s[0].transactionHash;
+          settleBlock = s[0].blockNumber;
+          break;
+        }
+      }
+    } catch (e) {
+      // A lagging load-balanced RPC node; try again on the next poll.
+      log(`#${i}`, `poll retry: ${String((e as Error).message).split("\n")[0]}`);
     }
     await sleep(POLL_MS);
   }
@@ -162,14 +168,14 @@ async function runOne(i: number): Promise<Run> {
     log(`#${i}`, `TIMEOUT: ${run.error}`);
     return run;
   }
-  const [ob, rb, sb] = await Promise.all([
-    pub.base.getBlock({ blockNumber: openRcpt.blockNumber }),
-    reactBlock !== undefined ? pub.lasna.getBlock({ blockNumber: reactBlock }) : undefined,
-    pub.base.getBlock({ blockNumber: settleBlock! }),
+  // Block timestamps are a secondary cross-check, read after the timing is done. Load-balanced public
+  // RPCs can briefly not know a block that another node just returned, so these retry and may be absent.
+  [run.openBlockTs, run.fillBlockTs, run.reactBlockTs, run.settleBlockTs] = await Promise.all([
+    blockTimestamp(pub.base, openRcpt.blockNumber),
+    blockTimestamp(pub.unichain, fillBlock),
+    blockTimestamp(pub.lasna, reactBlock),
+    blockTimestamp(pub.base, settleBlock),
   ]);
-  run.openBlockTs = Number(ob.timestamp);
-  run.reactBlockTs = rb ? Number(rb.timestamp) : undefined;
-  run.settleBlockTs = Number(sb.timestamp);
   run.ok = true;
   log(
     `#${i}`,
@@ -260,8 +266,10 @@ async function main() {
   await preflight();
 
   const ac = new AbortController();
-  const solverDone = runSolver({ signal: ac.signal, onFill: (f) => fills.set(f.orderId, f) });
-  await sleep(1500); // let the solver start watching before the first order
+  let ready!: () => void;
+  const solverReady = new Promise<void>((r) => (ready = r));
+  const solverDone = runSolver({ signal: ac.signal, onFill: (f) => fills.set(f.orderId, f), onReady: ready });
+  await solverReady; // the solver is watching from the current block before the first order is opened
 
   const runs: Run[] = [];
   let stop = false;

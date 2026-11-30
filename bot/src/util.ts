@@ -46,3 +46,16 @@ export function stats(values: number[]) {
     mean: Math.round(v.reduce((a, b) => a + b, 0) / n),
   };
 }
+
+/** Block timestamp in seconds, retrying while a load-balanced RPC catches up. Undefined if unavailable. */
+export async function blockTimestamp(client: PublicClient, blockNumber?: bigint): Promise<number | undefined> {
+  if (blockNumber === undefined) return undefined;
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    try {
+      return Number((await client.getBlock({ blockNumber })).timestamp);
+    } catch {
+      await sleep(300 * attempt);
+    }
+  }
+  return undefined;
+}
