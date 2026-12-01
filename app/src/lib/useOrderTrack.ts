@@ -1,29 +1,34 @@
 "use client";
-// Follows one order across the three chains by polling each chain's RPC for the order's events.
-// Times are measured in the browser: when each event was first seen.
+// Follows one order closely across the three chains, to time each stage from this browser.
+// Timing uses cheap contract reads, one per chain, instead of log searches:
+//  - Base:     OriginSettler.orders(id).status          (Open -> Settled / Refunded)
+//  - Unichain: DestinationSettler.filledBy(id) at "pending", which includes Unichain's Flashblocks
+//              preconfirmations, about 200 ms after the fill is included
+//  - Lasna:    SnapfillReactive.orders(id).stage        (Opened -> Settling = settlement requested)
+// Log searches run only to link each stage's transaction once the stage is known.
+// If no solver fills the order within 3 minutes the reads slow down to one every 5 s until the order
+// can be refunded; the shared chain reader keeps showing its state after that.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toHex, type Hash, type Hex } from "viem";
-import { destinationSettlerAbi, originSettlerAbi, snapfillReactiveAbi } from "./abi";
-import { addr, clients } from "./config";
-
-/** `at` is NaN when the event's own moment was not seen; `note` then says how it was learned. */
-export type Stage = { tx?: Hash; at: number; note?: string };
+import { destinationSettlerAbi, originSettlerAbi, reactiveReadAbi, snapfillReactiveAbi } from "./abi";
+import { setSlow } from "./chainStore";
+import { addr, clients, errText, type ChainKey } from "./config";
+import type { OrderFacts } from "./lifecycle";
 
 export type Track = {
-  orderId: Hex;
-  openTx: Hash;
+  facts: OrderFacts;
   openedAt: number; // ms, when the order's receipt came back on Base
-  filled?: Stage;
-  matched?: Stage;
-  repaid?: Stage;
-  lasnaUnreachable?: boolean;
-  timedOut?: boolean;
+  errors: Partial<Record<ChainKey, string>>;
+  quiet: boolean; // no fill within QUIET_AFTER_MS
+  finished: boolean;
 };
 
 export type StartBlocks = { base: bigint; unichain: bigint; lasna?: bigint };
 
-const POLL_MS = 250;
-const TIMEOUT_MS = 180_000;
+const FAST_MS = 300;
+const QUIET_MS = 5_000;
+const QUIET_AFTER_MS = 180_000;
+const ZERO = "0x0000000000000000000000000000000000000000";
 
 /** Block numbers to start searching from, a little behind the head in case an RPC node lags. */
 export async function startBlocks(): Promise<StartBlocks> {
@@ -36,120 +41,174 @@ export async function startBlocks(): Promise<StartBlocks> {
   return { base: back(b, 20n), unichain: back(u, 5n), lasna: l === undefined ? undefined : back(l, 5n) };
 }
 
+const ev = (abi: readonly { type: string; name?: string }[], name: string) => abi.find((x) => x.type === "event" && x.name === name)!;
+const asHash = (v: bigint | Hex) => (typeof v === "bigint" ? toHex(v, { size: 32 }) : v) as Hash;
+
 export function useOrderTrack() {
   const [track, setTrack] = useState<Track | undefined>();
   const run = useRef(0);
 
-  const start = useCallback((orderId: Hex, openTx: Hash, openedAt: number, from: StartBlocks) => {
+  const start = useCallback((orderId: Hex, openTx: Hash, openedAt: number, fillDeadline: number, from: StartBlocks, refundGraceS: number) => {
     const id = ++run.current;
-    const t: Track = { orderId, openTx, openedAt, lasnaUnreachable: from.lasna === undefined };
-    setTrack({ ...t });
-
-    // Each chain is polled on its own loop, so a slow RPC on one chain (often Lasna) cannot delay
-    // noticing an event on another. Loops stop once their event is found, the order is repaid, or the
-    // tracker times out.
-    const live = () => run.current === id && !t.timedOut;
+    const t: Track = { facts: { orderId, fillDeadline, opened: { tx: openTx, at: openedAt } }, openedAt, errors: {}, quiet: false, finished: false };
+    const f = t.facts;
     const publish = () => {
-      if (run.current === id) setTrack({ ...t });
+      if (run.current === id) setTrack({ ...t, facts: { ...f }, errors: { ...t.errors } });
     };
-    const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    publish();
+    setSlow(true);
 
-    const loop = async (done: () => boolean, check: () => Promise<boolean>) => {
+    const stopAt = (fillDeadline + refundGraceS + 120) * 1000;
+    const live = () => run.current === id && !t.finished;
+    const settledOrRefunded = () => !!f.repaid || !!f.refunded;
+    let resolvedAt: number | undefined;
+    const finish = () => {
+      if (t.finished) return;
+      t.finished = true;
+      setSlow(false);
+      publish();
+    };
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    const loop = async (chain: ChainKey, done: () => boolean, step: () => Promise<boolean | void>, fastMs = FAST_MS) => {
+      let failures = 0;
       while (live() && !done()) {
-        if (Date.now() - openedAt > TIMEOUT_MS) {
-          t.timedOut = true;
+        const now = Date.now();
+        if (!t.quiet && !f.filled && !settledOrRefunded() && now - openedAt > QUIET_AFTER_MS) {
+          t.quiet = true;
           publish();
-          return;
         }
-        if (await check().catch(() => false)) publish();
-        else await sleep(POLL_MS);
+        if (now > stopAt) return finish();
+        try {
+          const changed = await step();
+          failures = 0;
+          if (t.errors[chain]) {
+            delete t.errors[chain];
+            publish();
+          }
+          if (changed) publish();
+          else await sleep(t.quiet ? QUIET_MS : fastMs);
+        } catch (e) {
+          failures++;
+          t.errors[chain] = errText(e);
+          publish();
+          await sleep(Math.min(QUIET_MS, fastMs * 2 ** failures));
+        }
       }
     };
 
-    // The fill is tracked by two loops on Unichain:
-    //  - timing: a cheap eth_call to DestinationSettler.filledBy(orderId) at the "pending" block tag,
-    //    which on Unichain includes Flashblocks preconfirmations (about 200 ms after inclusion);
-    //  - hash: a log search for the Filled event, only to link the transaction. This search is slower
-    //    on the public RPC, so it no longer decides when the fill is shown.
-    // If neither answers before the repayment, the hash is taken from Reactive's own record below.
-    const afterRepaid = (ms: number) => {
-      let until: number | undefined;
-      return () => !!t.repaid && Date.now() > (until ??= Date.now() + ms);
-    };
-    const timingGiveUp = afterRepaid(5_000);
+    // Base: order status, then the Settled or Refunded event for its transaction.
     loop(
-      () => (!!t.filled && !Number.isNaN(t.filled.at)) || (!!t.filled?.note && t.filled.note !== "preconfirmed") || timingGiveUp(),
+      "base",
+      () => settledOrRefunded() && !!(f.repaid?.tx || f.refunded?.tx),
       async () => {
-        const filler = await clients.unichain.readContract({
-          address: addr.destSettler,
-          abi: destinationSettlerAbi,
-          functionName: "filledBy",
-          args: [orderId],
-          blockTag: "pending",
-        });
-        if (filler === "0x0000000000000000000000000000000000000000") return false;
-        const late = !!t.matched || !!t.repaid;
-        t.filled = { ...t.filled, at: late ? Number.NaN : Date.now(), note: late ? (t.filled?.note ?? "seen late on Unichain") : undefined };
-        return true;
-      },
-    );
-    const hashGiveUp = afterRepaid(15_000);
-    loop(
-      () => !!t.filled?.tx || hashGiveUp(),
-      async () => {
-        const f = await clients.unichain.getLogs({ address: addr.destSettler, event: destinationSettlerAbi[0], args: { orderId }, fromBlock: from.unichain });
-        if (!f[0]) return false;
-        t.filled = t.filled
-          ? { ...t.filled, tx: t.filled.tx ?? f[0].transactionHash }
-          : { tx: f[0].transactionHash, at: t.matched || t.repaid ? Number.NaN : Date.now(), note: t.matched || t.repaid ? "seen late on Unichain" : undefined };
-        return true;
-      },
-    );
-    // The fill's transaction hash travels with Reactive's request (Lasna) and the repayment (Base).
-    const fillFromRecord = (fillTx: bigint | Hex, where: string) => {
-      const tx = (typeof fillTx === "bigint" ? toHex(fillTx, { size: 32 }) : fillTx) as Hash;
-      if (!t.filled) t.filled = { tx, at: Number.NaN, note: `confirmed by ${where}` };
-      else if (!t.filled.tx) t.filled = { ...t.filled, tx };
-    };
-
-    loop(
-      () => !!t.repaid,
-      async () => {
-        const r = await clients.base.getLogs({ address: addr.originSettler, event: originSettlerAbi[1], args: { orderId }, fromBlock: from.base });
-        if (!r[0]) return false;
-        t.repaid = { tx: r[0].transactionHash, at: Date.now() };
-        if (r[0].args.fillTxHash) fillFromRecord(r[0].args.fillTxHash, "the repayment on Base");
+        if (!settledOrRefunded()) {
+          const [status] = await clients.base.readContract({ address: addr.originSettler, abi: originSettlerAbi, functionName: "orders", args: [orderId] });
+          if (status === 2) f.repaid = { at: Date.now() };
+          else if (status === 3) f.refunded = { at: Date.now() };
+          else return false;
+          return true;
+        }
+        const name = f.repaid ? "Settled" : "Refunded";
+        const logs = await clients.base.getLogs({ address: addr.originSettler, event: ev(originSettlerAbi, name) as never, args: { orderId } as never, fromBlock: from.base });
+        const l = logs[0] as unknown as { transactionHash: Hash; args: { fillTxHash?: Hash; fillBlockNumber?: bigint } } | undefined;
+        if (!l) return false;
+        if (f.repaid) {
+          f.repaid = { ...f.repaid, tx: l.transactionHash };
+          if (l.args.fillTxHash) f.filled = f.filled ? { ...f.filled, tx: f.filled.tx ?? l.args.fillTxHash } : { tx: l.args.fillTxHash, note: "confirmed by the repayment" };
+        } else f.refunded = { ...f.refunded, tx: l.transactionHash };
         return true;
       },
     );
 
+    // Unichain: when the fill happened (preconfirmation), then its transaction.
+    loop(
+      "unichain",
+      () => (!!f.filled && f.filled.at !== undefined) || settledOrRefunded(),
+      async () => {
+        const filler = await clients.unichain.readContract({ address: addr.destSettler, abi: destinationSettlerAbi, functionName: "filledBy", args: [orderId], blockTag: "pending" });
+        if (filler === ZERO) return false;
+        f.filled = { ...f.filled, at: Date.now() };
+        return true;
+      },
+    );
+    loop(
+      "unichain",
+      () => !!f.filled?.tx || !!f.refunded || (!!f.repaid && Date.now() - (resolvedAt ??= Date.now()) > 15_000),
+      async () => {
+        if (!f.filled) return false; // wait until the fill is known
+        const logs = await clients.unichain.getLogs({ address: addr.destSettler, event: ev(destinationSettlerAbi, "Filled") as never, args: { orderId } as never, fromBlock: from.unichain });
+        const l = logs[0] as { transactionHash: Hash } | undefined;
+        if (!l) return false;
+        f.filled = { ...f.filled, tx: l.transactionHash };
+        return true;
+      },
+      1_500,
+    );
+
+    // Lasna: Reactive's own record of the order, then the transactions that changed it.
     if (from.lasna !== undefined) {
       const lasnaFrom = from.lasna;
-      let repaidAt: number | undefined;
+      let lasnaGiveUp: number | undefined;
       loop(
-        // Keep looking for the Reactive transaction for up to 10 s after repayment, for the record.
-        () => !!t.matched || (!!t.repaid && Date.now() - (repaidAt ??= Date.now()) > 10_000),
+        "lasna",
+        () => (!!f.requested?.tx && !!f.seen?.tx) || !!f.refunded || (!!f.repaid && Date.now() > (lasnaGiveUp ??= Date.now() + 20_000)),
         async () => {
-          const m = await clients.lasna
-            .getLogs({ address: addr.reactive, event: snapfillReactiveAbi[0], args: { orderId }, fromBlock: lasnaFrom })
-            .catch((e) => {
-              t.lasnaUnreachable = true;
-              throw e;
+          let changed = false;
+          if (!f.requested) {
+            const [stage] = await clients.lasna.readContract({ address: addr.reactive, abi: reactiveReadAbi, functionName: "orders", args: [orderId] });
+            if (stage >= 1 && !f.seen) {
+              f.seen = { at: Date.now() };
+              changed = true;
+            }
+            if (stage === 2 && !f.held) {
+              f.held = { at: Date.now() };
+              changed = true;
+            }
+            if (stage === 3) {
+              f.requested = { at: f.repaid ? undefined : Date.now(), note: f.repaid ? "seen after the repayment" : undefined };
+              changed = true;
+            }
+          }
+          if ((f.seen && !f.seen.tx) || (f.requested && !f.requested.tx)) {
+            const logs = await clients.lasna.getLogs({
+              address: addr.reactive,
+              events: [ev(snapfillReactiveAbi, "OrderSeen"), ev(snapfillReactiveAbi, "SettlementRequested")] as never,
+              args: { orderId } as never,
+              fromBlock: lasnaFrom,
             });
-          if (!m[0]) return false;
-          // Seen only after the repayment on Base: its own timing is unknown, so no time is shown.
-          t.matched = { tx: m[0].transactionHash, at: t.repaid ? Number.NaN : Date.now(), note: "seen after repayment" };
-          if (m[0].args.fillTxHash !== undefined) fillFromRecord(m[0].args.fillTxHash, "Reactive");
-          t.lasnaUnreachable = false;
-          return true;
+            for (const l of logs as unknown as { eventName: string; transactionHash: Hash; args: { fillTxHash?: bigint } }[]) {
+              if (l.eventName === "OrderSeen" && f.seen && !f.seen.tx) {
+                f.seen = { ...f.seen, tx: l.transactionHash };
+                changed = true;
+              }
+              if (l.eventName === "SettlementRequested" && f.requested && !f.requested.tx) {
+                f.requested = { ...f.requested, tx: l.transactionHash };
+                if (l.args.fillTxHash !== undefined && !f.filled?.tx) f.filled = { ...f.filled, tx: asHash(l.args.fillTxHash) };
+                changed = true;
+              }
+            }
+          }
+          return changed;
         },
+        500,
       );
     }
+
+    // Finish once every stage that can be resolved is, so the shared reader takes over.
+    (async () => {
+      while (live()) {
+        const lasnaDone = from.lasna === undefined || (!!f.requested?.tx && !!f.seen?.tx) || (!!f.repaid && Date.now() - (f.repaid.at ?? 0) > 20_000);
+        if ((f.repaid?.tx && f.filled?.tx && lasnaDone) || f.refunded?.tx) return finish();
+        await sleep(500);
+      }
+    })();
   }, []);
 
   useEffect(
     () => () => {
       run.current++;
+      setSlow(false);
     },
     [],
   );

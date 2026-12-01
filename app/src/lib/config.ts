@@ -1,8 +1,19 @@
 // Chains, contract addresses and read clients. Addresses default to the live testnet deployment and can
 // be overridden with NEXT_PUBLIC_* variables. Nothing here is secret.
-import { createPublicClient, defineChain, http, type Address } from "viem";
+import { createPublicClient, defineChain, fallback, http, type Address, type Transport } from "viem";
 
-const env = (k: string, d: string) => (process.env[k] && process.env[k] !== "" ? process.env[k]! : d);
+// Next inlines NEXT_PUBLIC_* only when each variable is written out in full, so they are listed here.
+const E = {
+  NEXT_PUBLIC_BASE_SEPOLIA_RPC: process.env.NEXT_PUBLIC_BASE_SEPOLIA_RPC,
+  NEXT_PUBLIC_UNICHAIN_SEPOLIA_RPC: process.env.NEXT_PUBLIC_UNICHAIN_SEPOLIA_RPC,
+  NEXT_PUBLIC_LASNA_RPC: process.env.NEXT_PUBLIC_LASNA_RPC,
+  NEXT_PUBLIC_ORIGIN_SETTLER: process.env.NEXT_PUBLIC_ORIGIN_SETTLER,
+  NEXT_PUBLIC_BASE_TOKEN: process.env.NEXT_PUBLIC_BASE_TOKEN,
+  NEXT_PUBLIC_DEST_SETTLER: process.env.NEXT_PUBLIC_DEST_SETTLER,
+  NEXT_PUBLIC_UNI_TOKEN: process.env.NEXT_PUBLIC_UNI_TOKEN,
+  NEXT_PUBLIC_REACTIVE: process.env.NEXT_PUBLIC_REACTIVE,
+};
+const env = (k: keyof typeof E, d: string) => (E[k] ? E[k]! : d);
 
 export const baseSepolia = defineChain({
   id: 84532,
@@ -42,12 +53,35 @@ export const addr = {
 
 export const REPO_URL = "https://github.com/lahdlahd/snapfill";
 
+// Every public RPC rate-limits. Each chain gets its official endpoint first and, unless a custom RPC
+// was configured, a second public endpoint that viem switches to when the first one fails.
+const BACKUP = {
+  base: "https://base-sepolia-rpc.publicnode.com",
+  unichain: "https://unichain-sepolia.api.onfinality.io/public",
+} as const;
+
+export const RPC = {
+  base: [baseSepolia.rpcUrls.default.http[0], ...(E.NEXT_PUBLIC_BASE_SEPOLIA_RPC ? [] : [BACKUP.base])],
+  unichain: [unichainSepolia.rpcUrls.default.http[0], ...(E.NEXT_PUBLIC_UNICHAIN_SEPOLIA_RPC ? [] : [BACKUP.unichain])],
+  lasna: [lasna.rpcUrls.default.http[0]],
+};
+
+const transport = (urls: string[]): Transport =>
+  urls.length === 1
+    ? http(urls[0], { retryCount: 1, timeout: 10_000 })
+    : fallback(
+        urls.map((u) => http(u, { retryCount: 0, timeout: 10_000 })),
+        { retryCount: 1 },
+      );
+
 const read = { cacheTime: 0, pollingInterval: 250 } as const;
 export const clients = {
-  base: createPublicClient({ chain: baseSepolia, transport: http(undefined, { retryCount: 2 }), ...read }),
-  unichain: createPublicClient({ chain: unichainSepolia, transport: http(undefined, { retryCount: 2 }), ...read }),
-  lasna: createPublicClient({ chain: lasna, transport: http(undefined, { retryCount: 2 }), ...read }),
+  base: createPublicClient({ chain: baseSepolia, transport: transport(RPC.base), ...read }),
+  unichain: createPublicClient({ chain: unichainSepolia, transport: transport(RPC.unichain), ...read }),
+  lasna: createPublicClient({ chain: lasna, transport: transport(RPC.lasna), ...read }),
 };
+export type ChainKey = keyof typeof clients;
+export const CHAIN_NAME: Record<ChainKey, string> = { base: "Base Sepolia", unichain: "Unichain Sepolia", lasna: "Reactive Lasna" };
 
 export const txUrl = {
   base: (h: string) => `https://sepolia.basescan.org/tx/${h}`,
@@ -61,4 +95,12 @@ export const addressUrl = {
 };
 
 export const short = (h: string) => `${h.slice(0, 6)}…${h.slice(-4)}`;
+/** A short, human message from a viem error. */
+export const errText = (e: unknown) => {
+  const m = String((e as { shortMessage?: string }).shortMessage ?? (e as Error)?.message ?? e).split("\n")[0].replace(/\.$/, "");
+  if (/429|rate|too many/i.test(m)) return "rate limited by the public RPC";
+  if (/timed? ?out|timeout/i.test(m)) return "the RPC timed out";
+  if (/fetch|network|cors|http request failed/i.test(m)) return "the RPC could not be reached";
+  return m;
+};
 export const sfusd = (units: bigint) => (Number(units) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });

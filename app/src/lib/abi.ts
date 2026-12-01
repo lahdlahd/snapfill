@@ -39,6 +39,51 @@ export const originSettlerAbi = [
     ],
   },
   {
+    type: "event",
+    name: "Refunded",
+    inputs: [
+      { name: "orderId", type: "bytes32", indexed: true },
+      { name: "user", type: "address", indexed: true },
+      { name: "amount", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "SettleIgnored",
+    inputs: [
+      { name: "orderId", type: "bytes32", indexed: true },
+      { name: "status", type: "uint8", indexed: false },
+    ],
+  },
+  {
+    type: "function",
+    name: "refund",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "orderId", type: "bytes32" }],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "orders",
+    stateMutability: "view",
+    inputs: [{ name: "orderId", type: "bytes32" }],
+    outputs: [
+      { name: "status", type: "uint8" },
+      { name: "user", type: "address" },
+      { name: "inputToken", type: "address" },
+      { name: "inputAmount", type: "uint256" },
+      { name: "fillDeadline", type: "uint32" },
+      { name: "openedAt", type: "uint64" },
+    ],
+  },
+  {
+    type: "function",
+    name: "REFUND_GRACE",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ type: "uint256" }],
+  },
+  {
     type: "function",
     name: "open",
     stateMutability: "nonpayable",
@@ -90,11 +135,53 @@ export const destinationSettlerAbi = [
 export const snapfillReactiveAbi = [
   {
     type: "event",
+    name: "OrderSeen",
+    inputs: [
+      { name: "orderId", type: "bytes32", indexed: true },
+      { name: "originTxHash", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "FillHeld",
+    inputs: [
+      { name: "orderId", type: "bytes32", indexed: true },
+      { name: "repayTo", type: "address", indexed: false },
+      { name: "fillTxHash", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "FillRejected",
+    inputs: [
+      { name: "orderId", type: "bytes32", indexed: true },
+      { name: "fillTxHash", type: "uint256", indexed: false },
+      { name: "originChainId", type: "uint256", indexed: false },
+      { name: "originSettler", type: "address", indexed: false },
+    ],
+  },
+  {
+    type: "event",
     name: "SettlementRequested",
     inputs: [
       { name: "orderId", type: "bytes32", indexed: true },
       { name: "repayTo", type: "address", indexed: true },
       { name: "fillTxHash", type: "uint256", indexed: false },
+    ],
+  },
+] as const;
+
+export const reactiveReadAbi = [
+  {
+    type: "function",
+    name: "orders",
+    stateMutability: "view",
+    inputs: [{ name: "orderId", type: "bytes32" }],
+    outputs: [
+      { name: "stage", type: "uint8" },
+      { name: "repayTo", type: "address" },
+      { name: "fillTxHash", type: "uint256" },
+      { name: "fillBlockNumber", type: "uint256" },
     ],
   },
 ] as const;
