@@ -40,7 +40,7 @@ export function TrackView({ track }: { track?: Track }) {
     { key: "matched", leg: "lasna", chain: "Reactive Lasna", title: "Reactive matched the fill", at: track?.matched?.at, tx: track?.matched?.tx, note: track?.matched?.note, link: txUrl.lasna },
     { key: "repaid", leg: "base", chain: "Base Sepolia", title: "Solver repaid", at: track?.repaid?.at, tx: track?.repaid?.tx, link: txUrl.base },
   ];
-  const reached = stations.filter((s) => s.tx).length;
+  const reached = stations.filter((s) => s.tx || (s.at !== undefined && !Number.isNaN(s.at))).length;
 
   return (
     <section className="track" aria-label="Order progress across the three chains">
@@ -62,8 +62,8 @@ export function TrackView({ track }: { track?: Track }) {
 
       <ol className="stations" style={{ ["--reached" as string]: reached }}>
         {stations.map((s) => {
-          const done = !!s.tx;
-          const timeKnown = done && s.at !== undefined && !Number.isNaN(s.at);
+          const timeKnown = s.at !== undefined && !Number.isNaN(s.at);
+          const done = !!s.tx || timeKnown;
           return (
             <li key={s.key} className={`station leg-${s.leg} ${done ? "is-done" : ""}`}>
               <span className="dot" aria-hidden />
@@ -72,10 +72,12 @@ export function TrackView({ track }: { track?: Track }) {
               <span className="station-time">
                 {!track ? "" : timeKnown ? `+${secs(s.at! - track.openedAt)}${NB}s` : done ? (s.note ?? "not timed") : "waiting"}
               </span>
-              {done && (
-                <a className="station-tx" href={s.link(s.tx!)} target="_blank" rel="noreferrer">
-                  {short(s.tx!)}
+              {s.tx ? (
+                <a className="station-tx" href={s.link(s.tx)} target="_blank" rel="noreferrer">
+                  {short(s.tx)}
                 </a>
+              ) : (
+                done && <span className="station-note">transaction link loading…</span>
               )}
               {s.key === "matched" && track?.lasnaUnreachable && !done && (
                 <span className="station-note">Lasna's RPC is not answering this browser. Repayment on Base still proves the match.</span>
@@ -84,7 +86,10 @@ export function TrackView({ track }: { track?: Track }) {
           );
         })}
       </ol>
-      <p className="track-footnote">Times are measured in your browser, from your order&rsquo;s confirmation on Base.</p>
+      <p className="track-footnote">
+        Times are measured in your browser, from your order&rsquo;s confirmation on Base. The fill time uses Unichain&rsquo;s
+        preconfirmations, which arrive about 200&nbsp;ms after the fill is included.
+      </p>
     </section>
   );
 }

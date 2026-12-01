@@ -7,7 +7,7 @@ import { destinationSettlerAbi, originSettlerAbi, snapfillReactiveAbi } from "./
 import { addr, clients } from "./config";
 
 /** `at` is NaN when the event's own moment was not seen; `note` then says how it was learned. */
-export type Stage = { tx: Hash; at: number; note?: string };
+export type Stage = { tx?: Hash; at: number; note?: string };
 
 export type Track = {
   orderId: Hex;
@@ -66,24 +66,50 @@ export function useOrderTrack() {
       }
     };
 
-    let fillGiveUp: number | undefined;
-    let fillSeenOnUnichain = false;
+    // The fill is tracked by two loops on Unichain:
+    //  - timing: a cheap eth_call to DestinationSettler.filledBy(orderId) at the "pending" block tag,
+    //    which on Unichain includes Flashblocks preconfirmations (about 200 ms after inclusion);
+    //  - hash: a log search for the Filled event, only to link the transaction. This search is slower
+    //    on the public RPC, so it no longer decides when the fill is shown.
+    // If neither answers before the repayment, the hash is taken from Reactive's own record below.
+    const afterRepaid = (ms: number) => {
+      let until: number | undefined;
+      return () => !!t.repaid && Date.now() > (until ??= Date.now() + ms);
+    };
+    const timingGiveUp = afterRepaid(5_000);
     loop(
-      () => fillSeenOnUnichain || (!!t.repaid && Date.now() > (fillGiveUp ??= Date.now() + 10_000)),
+      () => (!!t.filled && !Number.isNaN(t.filled.at)) || (!!t.filled?.note && t.filled.note !== "preconfirmed") || timingGiveUp(),
       async () => {
-        const f = await clients.unichain.getLogs({ address: addr.destSettler, event: destinationSettlerAbi[0], args: { orderId }, fromBlock: from.unichain });
-        if (!f[0]) return false;
-        fillSeenOnUnichain = true;
-        // Seen on Unichain itself. If the fill was already known from Reactive's record, keep that
-        // (its moment on Unichain was not observed in time) and only fill in the hash if missing.
-        if (!t.filled) t.filled = { tx: f[0].transactionHash, at: t.matched || t.repaid ? Number.NaN : Date.now(), note: "seen late on Unichain" };
+        const filler = await clients.unichain.readContract({
+          address: addr.destSettler,
+          abi: destinationSettlerAbi,
+          functionName: "filledBy",
+          args: [orderId],
+          blockTag: "pending",
+        });
+        if (filler === "0x0000000000000000000000000000000000000000") return false;
+        const late = !!t.matched || !!t.repaid;
+        t.filled = { ...t.filled, at: late ? Number.NaN : Date.now(), note: late ? (t.filled?.note ?? "seen late on Unichain") : undefined };
         return true;
       },
     );
-    // The fill's transaction hash travels with Reactive's request (Lasna) and the repayment (Base). If
-    // Unichain's RPC answers slowly, take the hash from there instead of showing the fill as waiting.
+    const hashGiveUp = afterRepaid(15_000);
+    loop(
+      () => !!t.filled?.tx || hashGiveUp(),
+      async () => {
+        const f = await clients.unichain.getLogs({ address: addr.destSettler, event: destinationSettlerAbi[0], args: { orderId }, fromBlock: from.unichain });
+        if (!f[0]) return false;
+        t.filled = t.filled
+          ? { ...t.filled, tx: t.filled.tx ?? f[0].transactionHash }
+          : { tx: f[0].transactionHash, at: t.matched || t.repaid ? Number.NaN : Date.now(), note: t.matched || t.repaid ? "seen late on Unichain" : undefined };
+        return true;
+      },
+    );
+    // The fill's transaction hash travels with Reactive's request (Lasna) and the repayment (Base).
     const fillFromRecord = (fillTx: bigint | Hex, where: string) => {
-      if (!t.filled) t.filled = { tx: (typeof fillTx === "bigint" ? toHex(fillTx, { size: 32 }) : fillTx) as Hash, at: Number.NaN, note: `confirmed by ${where}` };
+      const tx = (typeof fillTx === "bigint" ? toHex(fillTx, { size: 32 }) : fillTx) as Hash;
+      if (!t.filled) t.filled = { tx, at: Number.NaN, note: `confirmed by ${where}` };
+      else if (!t.filled.tx) t.filled = { ...t.filled, tx };
     };
 
     loop(

@@ -36,6 +36,23 @@ An [earlier run of 20 orders](docs/benchmarks/2026-11-30-20-orders.md) with a sl
 solver also settled 20 of 20 (fill → repaid median 2.1 s; whole loop median 11.1 s, almost all of it the
 solver).
 
+## Check it yourself
+
+Every claim above can be checked on-chain without trusting this repository:
+
+1. **The solver is paid by Reactive, not by us.** Open any settlement transaction from the
+   [benchmark report](docs/benchmarks/2026-11-30-20-orders-fast-solver.md). It was sent to Reactive's
+   Base Sepolia callback proxy (`0x476F…3585`), and `settle()` only accepts calls from that proxy carrying
+   our Reactive contract's address.
+2. **Each repayment names the fill it paid for.** The `Settled` event on Base carries the transaction hash
+   and block of the fill on Unichain, so every payout links back to a real fill.
+3. **The Reactive step ran on Lasna.** Each run lists the Lasna transaction in which `SnapfillReactive`
+   requested the settlement.
+4. **The numbers come from raw data.** [`docs/benchmarks/raw/`](docs/benchmarks/raw/) has every timestamp and
+   hash from both benchmark runs; recompute the medians from `runs.json`.
+5. **The rules hold.** `forge test` runs 22 tests on Reactive's own Omni test harness, including fills
+   that must not pay, duplicates, out-of-order events and refunds.
+
 ## Live deployment
 
 | Contract | Chain | Address |
@@ -52,20 +69,26 @@ The callback that pays the solver is delivered by Reactive's Base Sepolia callba
 
 ## How it works
 
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant O as OriginSettler<br/>(Base Sepolia)
+    participant R as SnapfillReactive<br/>(Reactive Lasna)
+    participant D as DestinationSettler<br/>(Unichain Sepolia)
+    actor Solver
+    User->>O: open(order): locks sfUSD
+    O-->>R: Open(orderId) event
+    Solver->>D: fill(order): pays the recipient
+    D-->>R: Filled(orderId, repayTo) event
+    Note over R: react(): same orderId, known chain and settler,<br/>not settled yet, then requestCallback(settle)
+    R->>O: settle() via Reactive's callback proxy
+    O->>Solver: releases the locked sfUSD
+    Note over O: Settled(orderId, fill tx hash)
 ```
- Base Sepolia (origin)          Reactive Lasna                  Unichain Sepolia (destination)
- ---------------------          --------------                  ------------------------------
- 1. user: open()                                                 
-    locks sfUSD                                                  
-    emits Open(orderId) ───────► 3. SnapfillReactive.react()  ◄─── 2. solver: fill(order)
-                                    - Open seen? Fill seen?          pays the recipient
-                                    - same orderId, right chain      emits Filled(orderId)
-                                      and settler, not settled
-                                    - requestCallback(settle)
- 4. callback proxy ◄────────────────┘
-    OriginSettler.settle()
-    pays the solver, emits Settled(fill tx hash)
-```
+
+Steps 2 and 4 can arrive in either order: a fill seen before its order is held until the order appears.
+
 
 | Contract | Chain | Role |
 |---|---|---|
@@ -216,6 +239,17 @@ npm run build    # static site in app/out, no server and no secrets
 The solver must be running (`npm run solver` in `bot/`) for orders opened in the dashboard to be filled.
 Contract addresses default to the live deployment above and can be changed with `NEXT_PUBLIC_*`
 variables (see `app/src/lib/config.ts`).
+
+### 6. Health check, refund test and source verification
+
+```bash
+./script/status.sh    # funding, unpaid fees and wiring of the live deployment (read-only)
+./script/refund.sh    # opens an order no solver will fill and refunds it after the deadline (about 17 min)
+./script/verify.sh    # publishes all five contracts' source with Sourcify (no API key needed)
+```
+
+`verify.sh` uses Sourcify, the verifier Reactive's docs give for Lasna. If `ETHERSCAN_API_KEY` is set in
+`.env`, it also verifies the Base Sepolia and Unichain Sepolia contracts on Basescan and Uniscan.
 
 ### If it stalls
 
