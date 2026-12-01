@@ -13,7 +13,7 @@ SNAPFILL makes the check a Reactive contract. It watches both chains, matches ea
 order it claims to fill, and pays the solver back on the origin chain through a Reactive callback. No
 off-chain relayer, keeper or oracle is involved.
 
-**Live demo: https://snapfill-five.vercel.app** (connect a wallet on Base Sepolia, open an order and watch the clock).
+**Live demo: https://snapfill-five.vercel.app** (connect a wallet on Base Sepolia, open an order and watch each stage settle on-chain).
 
 ## Measured on testnet
 
@@ -50,18 +50,23 @@ Every claim above can be checked on-chain without trusting this repository:
    requested the settlement.
 4. **The numbers come from raw data.** [`docs/benchmarks/raw/`](docs/benchmarks/raw/) has every timestamp and
    hash from both benchmark runs; recompute the medians from `runs.json`.
-5. **The rules hold.** `forge test` runs 22 tests on Reactive's own Omni test harness, including fills
+5. **Unfilled orders come back.** An order no solver filled was refunded on Base Sepolia after its
+   deadline and grace period: [`0x53e0…9a83`](https://sepolia.basescan.org/tx/0x53e01de4682f680ff683737293de9320d4148e82f27421e09e59e05524ac9a83).
+6. **The rules hold.** `forge test` runs 22 tests on Reactive's own Omni test harness, including fills
    that must not pay, duplicates, out-of-order events and refunds.
 
 ## Live deployment
 
-| Contract | Chain | Address |
-|---|---|---|
-| `SnapfillReactive` | Reactive Lasna (5318007) | [`0x6266733C48fD7F114F68eEeb2f063063a755bf21`](https://lasna.reactscan.net/address/0x6266733C48fD7F114F68eEeb2f063063a755bf21) |
-| `OriginSettler` | Base Sepolia (84532) | [`0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d`](https://sepolia.basescan.org/address/0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d) |
-| `TestToken` (sfUSD) | Base Sepolia | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.basescan.org/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
-| `DestinationSettler` | Unichain Sepolia (1301) | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.uniscan.xyz/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
-| `TestToken` (sfUSD) | Unichain Sepolia | [`0x6266733C48fD7F114F68eEeb2f063063a755bf21`](https://sepolia.uniscan.xyz/address/0x6266733C48fD7F114F68eEeb2f063063a755bf21) |
+| Contract | Chain | Address | Source |
+|---|---|---|---|
+| `SnapfillReactive` | Reactive Lasna (5318007) | [`0x6266733C48fD7F114F68eEeb2f063063a755bf21`](https://lasna.reactscan.net/address/0x6266733C48fD7F114F68eEeb2f063063a755bf21) | [Sourcify, exact match](https://repo.sourcify.dev/5318007/0x6266733C48fD7F114F68eEeb2f063063a755bf21) |
+| `OriginSettler` | Base Sepolia (84532) | [`0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d`](https://sepolia.basescan.org/address/0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d) | [Sourcify, exact match](https://repo.sourcify.dev/84532/0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d) |
+| `TestToken` (sfUSD) | Base Sepolia | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.basescan.org/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) | [Sourcify, exact match](https://repo.sourcify.dev/84532/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
+| `DestinationSettler` | Unichain Sepolia (1301) | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.uniscan.xyz/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) | [Sourcify, exact match](https://repo.sourcify.dev/1301/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
+| `TestToken` (sfUSD) | Unichain Sepolia | [`0x6266733C48fD7F114F68eEeb2f063063a755bf21`](https://sepolia.uniscan.xyz/address/0x6266733C48fD7F114F68eEeb2f063063a755bf21) | [Sourcify, exact match](https://repo.sourcify.dev/1301/0x6266733C48fD7F114F68eEeb2f063063a755bf21) |
+
+All five contracts are verified on Sourcify with an exact match of both creation and runtime bytecode
+(1 Dec 2026).
 
 Some addresses repeat across chains because the deployer wallet's nonce started at 0 on each chain.
 The callback that pays the solver is delivered by Reactive's Base Sepolia callback proxy
@@ -226,9 +231,13 @@ private RPC URL in `.env` reduces that.
 
 Live at **https://snapfill-five.vercel.app**, deployed by Vercel from `main` (root directory `app`).
 
-`app/` is a Next.js page where anyone can open an order from their own wallet (MetaMask or any browser
-wallet on Base Sepolia) and watch it cross the three chains on a live clock. It also lists every order
-from the last ten minutes, read straight from the chains, and the benchmark results.
+`app/` is a Next.js static site: a landing page and an app with six pages (Overview, Create order, Live
+orders, Activity, How it works, Performance). Anyone can open an order from their own browser wallet on
+Base Sepolia and follow its five stages: order open, fill detected, Reactive validating, settlement
+requested, solver repaid. Each stage links its transaction and is shown as done only once its event is
+on-chain. Live orders lists every order from the last hour, read straight from the three chains.
+Activity refunds unfilled orders and looks up any order by its ID or opening transaction. Performance
+charts the benchmark from the raw run data.
 
 ```bash
 cd app && npm install
