@@ -13,6 +13,8 @@ SNAPFILL makes the check a Reactive contract. It watches both chains, matches ea
 order it claims to fill, and pays the solver back on the origin chain through a Reactive callback. No
 off-chain relayer, keeper or oracle is involved.
 
+**Live demo: https://snapfill-five.vercel.app** (connect a wallet on Base Sepolia, open an order and watch the clock).
+
 ## Measured on testnet
 
 20 real orders, one at a time, on 30 Nov 2026 ([full report with every transaction](docs/benchmarks/2026-11-30-20-orders-fast-solver.md)).
@@ -198,6 +200,8 @@ wallet), `SOLVER_MIN_FEE_BPS`, `SOLVER_POLL_MS` (150), `SOLVER_FILL_GAS` (250000
 private RPC URL in `.env` reduces that.
 
 ### 5. Dashboard
+
+Live at **https://snapfill-five.vercel.app**, deployed by Vercel from `main` (root directory `app`).
 
 `app/` is a Next.js page where anyone can open an order from their own wallet (MetaMask or any browser
 wallet on Base Sepolia) and watch it cross the three chains on a live clock. It also lists every order
