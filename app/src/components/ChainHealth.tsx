@@ -55,6 +55,8 @@ export function SolverStatus() {
   const d = useChainData();
   const now = useNow(5000);
   if (!d.loaded.unichain) return <span className="muted">Checking for recent fills…</span>;
+  if (d.health.unichain.state !== "ok" && d.lastFillTs === undefined)
+    return <span className="muted">Can&rsquo;t tell whether a solver is active until Unichain Sepolia answers.</span>;
   if (d.lastFillTs === undefined) return <span>No fills in the last hour. The demo solver looks offline, so new orders may wait until their deadline.</span>;
   const age = Math.max(0, Math.round(now / 1000 - d.lastFillTs));
   const text = age < 90 ? `${age} s ago` : age < 3600 ? `${Math.round(age / 60)} min ago` : "over an hour ago";

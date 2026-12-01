@@ -97,7 +97,10 @@ export const addressUrl = {
 export const short = (h: string) => `${h.slice(0, 6)}…${h.slice(-4)}`;
 /** A short, human message from a viem error. */
 export const errText = (e: unknown) => {
-  const m = String((e as { shortMessage?: string }).shortMessage ?? (e as Error)?.message ?? e).split("\n")[0].replace(/\.$/, "");
+  const err = e as { shortMessage?: string; details?: string; message?: string };
+  const short = String(err.shortMessage ?? err.message ?? e).split("\n")[0].replace(/\.$/, "");
+  // "RPC Request failed" alone says nothing: keep the server's own reason when it gave one.
+  const m = /rpc request failed/i.test(short) && err.details ? `${short}: ${String(err.details).split("\n")[0].slice(0, 120)}` : short;
   if (/429|rate|too many/i.test(m)) return "rate limited by the public RPC";
   if (/timed? ?out|timeout/i.test(m)) return "the RPC timed out";
   if (/fetch|network|cors|http request failed/i.test(m)) return "the RPC could not be reached";

@@ -140,6 +140,7 @@ p {
   border-color: var(--fail);
 }
 .link-btn {
+  white-space: nowrap;
   background: none;
   border: 0;
   padding: 0;
@@ -1442,12 +1443,13 @@ tr.detail-row td {
 .order-cards {
   display: none;
 }
-@media (max-width: 760px) {
+@media (max-width: 1180px) {
   .orders-table {
     display: none;
   }
   .order-cards {
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
     gap: 10px;
   }
 }

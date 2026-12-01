@@ -180,7 +180,7 @@ const chains: Chain[] = [
   },
   {
     key: "unichain",
-    chunk: 2_000n,
+    chunk: 500n,
     fetch: async (fromBlock, toBlock) => {
       const logs = await clients.unichain.getLogs({ address: addr.destSettler, event: ev(destinationSettlerAbi, "Filled") as never, fromBlock, toBlock });
       for (const l of logs as (Log & { args: Record<string, unknown> })[]) {
@@ -258,7 +258,9 @@ async function runChain(c: Chain) {
       try {
         await c.fetch(start, end);
       } catch (e) {
-        if (isRangeError(e) && chunk > 100n) {
+        // Public RPCs word range limits differently, and some only say "RPC Request failed", so any
+        // failure on a wide range first retries with a narrower one.
+        if ((isRangeError(e) || end > start) && chunk > 100n) {
           chunk = chunk / 2n;
           continue;
         }
