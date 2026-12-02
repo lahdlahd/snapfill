@@ -49,6 +49,10 @@ An [earlier run of 20 orders](docs/benchmarks/2026-11-30-20-orders.md) with a sl
 solver also settled 20 of 20 (fill → repaid median 2.1 s; whole loop median 11.1 s, almost all of it the
 solver).
 
+**Under load (2 Dec):** [50 orders sent in bursts of 5](docs/benchmarks/2026-12-02-50-orders-burst.md), five in
+flight at once. **50 of 50 settled.** Fill confirmed → solver repaid: median 2.5 s, p90 3.0 s, slowest 3.5 s. Whole
+loop: median 4.9 s, p90 6.9 s. By block timestamp, every repayment on Base landed within 2 s of its fill on Unichain.
+
 ## Check it yourself
 
 Every claim above can be checked on-chain without trusting this repository:
@@ -62,7 +66,8 @@ Every claim above can be checked on-chain without trusting this repository:
 3. **The Reactive step ran on Lasna.** Each run lists the Lasna transaction in which `SnapfillReactive`
    requested the settlement.
 4. **The numbers come from raw data.** [`docs/benchmarks/raw/`](docs/benchmarks/raw/) has every timestamp and
-   hash from both benchmark runs; recompute the medians from `runs.json`.
+   hash from every benchmark run; recompute the medians from `runs.json`
+   (`python3 script/bench-data.py` rebuilds the Performance page's data from them).
 5. **Unfilled orders come back.** An order no solver filled was refunded on Base Sepolia after its
    deadline and grace period: [`0x53e0…9a83`](https://sepolia.basescan.org/tx/0x53e01de4682f680ff683737293de9320d4148e82f27421e09e59e05524ac9a83).
 6. **Reactive refunds them by itself.** Order `0x4e4f…0a06` (2 Dec) was opened so no solver would fill

@@ -1,6 +1,6 @@
 import { RunsChart } from "@/components/RunsChart";
 import { IconExternal } from "@/components/Icons";
-import { BENCH, fmtS, LEGS, stats } from "@/lib/benchmark";
+import { BENCH, BURST, BURST_LEGS, fmtS, LEGS, stats } from "@/lib/benchmark";
 import { REPO_URL, short, txUrl } from "@/lib/config";
 
 export default function Performance() {
@@ -12,6 +12,8 @@ export default function Performance() {
   const top = Math.ceil(Math.max(...legs.map((l) => l.s.max)));
   const pct = (v: number) => `${(v / top) * 100}%`;
   const ok = BENCH.runs.length;
+  const bKey = stats(BURST.runs, "fillToRepaid");
+  const bLegs = BURST_LEGS.map((l) => ({ ...l, s: stats(BURST.runs, l.key) }));
 
   return (
     <div className="stack">
@@ -142,6 +144,64 @@ export default function Performance() {
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section className="panel" aria-labelledby="burst-h">
+        <h2 id="burst-h">
+          Under load: {BURST.opened} orders, {BURST.size} at a time
+        </h2>
+        <p className="sub">
+          {BURST.date}. Orders sent in bursts of {BURST.size} back to back, so {BURST.size} were in flight together.{" "}
+          {BURST.runs.length} of {BURST.opened} repaid.{" "}
+          <a href={`${REPO_URL}/blob/main/${BURST.reportPath}`} target="_blank" rel="noreferrer">
+            Full report
+          </a>
+          .
+        </p>
+        <RunsChart runs={BURST.runs} median={bKey.median} />
+        <div className="table-wrap" style={{ marginTop: 24 }}>
+          <table>
+            <caption className="sr-only">Leg timings in seconds with {BURST.size} orders in flight</caption>
+            <thead>
+              <tr>
+                <th scope="col">Leg</th>
+                <th scope="col" className="num">
+                  Median
+                </th>
+                <th scope="col" className="num">
+                  p90
+                </th>
+                <th scope="col" className="num">
+                  Fastest
+                </th>
+                <th scope="col" className="num">
+                  Slowest
+                </th>
+                <th scope="col" className="num">
+                  n
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {bLegs.map((l) => (
+                <tr key={l.key}>
+                  <th scope="row" style={{ fontWeight: 500, color: "var(--text)", fontSize: 15, borderBottom: 0 }}>
+                    {l.label}
+                  </th>
+                  <td className="num">{fmtS(l.s.median)}</td>
+                  <td className="num">{fmtS(l.s.p90)}</td>
+                  <td className="num">{fmtS(l.s.min)}</td>
+                  <td className="num">{fmtS(l.s.max)}</td>
+                  <td className="num">{l.s.n}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="sub" style={{ marginTop: 16 }}>
+          Fill → repaid is {fmtS(bKey.median - key.median)} slower at the median than with one order at a time, and none failed. Two legs are left out: with this many orders in flight the Reactive request and the repayment were often
+          found in the same 200&nbsp;ms poll, and the solver often filled an order before the benchmark saw it opened.
+        </p>
       </section>
 
       <div className="grid-2">

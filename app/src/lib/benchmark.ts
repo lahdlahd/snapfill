@@ -37,6 +37,17 @@ export const BENCH = {
   firstReportPath: "docs/benchmarks/2026-11-30-20-orders.md",
 };
 
+/** 50 orders sent in bursts of 5, all in flight together (2 Dec 2026). */
+export const BURST = {
+  date: "2 Dec 2026",
+  runs: data.burst.runs as Run[],
+  opened: data.burst.opened,
+  size: data.burst.meta.burst,
+  source: data.burst.source,
+  reportPath: "docs/benchmarks/2026-12-02-50-orders-burst.md",
+};
+
+
 export const LEGS: { key: LegKey; label: string; note?: string }[] = [
   { key: "fillToRequest", label: "Fill confirmed → Reactive settlement request", note: "Unichain → Lasna" },
   { key: "requestToRepaid", label: "Settlement request → solver repaid", note: "Lasna → Base" },
@@ -44,5 +55,9 @@ export const LEGS: { key: LegKey; label: string; note?: string }[] = [
   { key: "openToFill", label: "Order confirmed → filled", note: "Demo solver's own speed" },
   { key: "whole", label: "Order sent → solver repaid", note: "The whole loop" },
 ];
+
+// With 5 orders in flight, the Lasna request and the Base repayment were often found in the same 200 ms poll,
+// and the solver often filled an order before the benchmark saw it opened, so only these legs are meaningful.
+export const BURST_LEGS = LEGS.filter((l) => l.key === "fillToRequest" || l.key === "fillToRepaid" || l.key === "whole");
 
 export const fmtS = (s: number) => `${s.toFixed(s < 1 ? 2 : 1)} s`;
