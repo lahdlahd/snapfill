@@ -6,18 +6,35 @@ import { IconAlert, IconCheck, IconExternal, IconX } from "@/components/Icons";
 import { addr, addressUrl, CHAIN_NAME, errText, sfusd, short, txUrl } from "@/lib/config";
 import { collectEvidence, type Evidence, type Step } from "@/lib/evidence";
 
-function StepRow({ title, what, step, t0, extra }: { title: string; what: string; step?: Step; t0?: number; extra?: React.ReactNode }) {
+function StepRow({
+  title,
+  what,
+  step,
+  t0,
+  extra,
+  confirmed,
+}: {
+  title: string;
+  what: string;
+  step?: Step;
+  t0?: number;
+  extra?: React.ReactNode;
+  confirmed?: boolean; // done per contract state, transaction not located
+}) {
+  const done = !!step || !!confirmed;
   const delta = step?.ts !== undefined && t0 !== undefined ? step.ts - t0 : undefined;
   return (
-    <li className={`stage ${step ? "is-done" : "is-waiting"} chain-${step?.chain ?? "base"}`}>
+    <li className={`stage ${done ? "is-done" : "is-waiting"} chain-${step?.chain ?? "base"}`}>
       <span className="stage-dot" aria-hidden>
-        {step && <IconCheck size={15} />}
+        {done && <IconCheck size={15} />}
       </span>
       <span className="stage-title">
         {title}
-        <span className="stage-chain">{step ? CHAIN_NAME[step.chain] : "not on-chain"}</span>
+        <span className="stage-chain">{step ? CHAIN_NAME[step.chain] : confirmed ? "Base Sepolia" : "not on-chain"}</span>
       </span>
-      <span className="stage-time figure">{delta !== undefined ? `+${delta} s` : step ? "" : <span className="stage-state">–</span>}</span>
+      <span className="stage-time figure">
+        {delta !== undefined ? `${delta < 0 ? "−" : "+"}${Math.abs(delta)} s` : step ? "" : <span className="stage-state">–</span>}
+      </span>
       <span className="stage-detail">
         <span>{what}</span>
         {step?.tx && (
@@ -151,11 +168,18 @@ function View() {
                   step={ev.rejected ?? ev.request}
                   t0={t0}
                 />
-                {ev.refund ? (
+                {ev.refund || ev.status === "Refunded" ? (
                   <StepRow
-                    title={ev.refund.auto ? "Refunded automatically by Reactive" : "Refunded"}
-                    what={ev.refund.auto ? "SnapfillRefunder's callback, through RefundRelay, returned the locked sfUSD to its owner" : "Locked sfUSD returned to the order's owner"}
+                    title={ev.refund?.auto ? "Refunded automatically by Reactive" : "Refunded"}
+                    what={
+                      ev.refund?.auto
+                        ? "SnapfillRefunder's callback, through RefundRelay, returned the locked sfUSD to its owner"
+                        : ev.refund
+                          ? "Locked sfUSD returned to the order's owner"
+                          : "Refunded on-chain (OriginSettler status); the transaction was not found in the searched blocks"
+                    }
                     step={ev.refund}
+                    confirmed={ev.status === "Refunded"}
                     t0={t0}
                   />
                 ) : (

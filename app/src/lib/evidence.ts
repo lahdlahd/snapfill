@@ -159,7 +159,18 @@ export async function collectEvidence(input: string): Promise<Evidence | { error
   }
   const ignored = baseLogs.find((l) => l.eventName === "SettleIgnored");
   if (ignored) e.ignored = await stepOf("base", ignored.transactionHash, ignored.blockNumber);
-  const refunded = baseLogs.find((l) => l.eventName === "Refunded");
+  let refunded = baseLogs.find((l) => l.eventName === "Refunded");
+  if (e.status === "Refunded" && !refunded) {
+    // Refunds can only happen after the deadline plus grace (and automatic ones up to a timer tick
+    // later), so search forward from the moment the order became refundable.
+    const grace = await clients.base
+      .readContract({ address: addr.originSettler, abi: originSettlerAbi, functionName: "REFUND_GRACE" })
+      .catch(() => 900n);
+    const from = await blockNear("base", Number(e.order?.fillDeadline ?? Number(openedAt) + 600) + Number(grace));
+    refunded = (
+      await findAround("base", addr.originSettler, ev(originSettlerAbi, "Refunded"), orderId, from, [0, 1, 2, 3, 4, 5, 6, -1])
+    ).find((l) => l.eventName === "Refunded");
+  }
   if (refunded) {
     e.refund = await stepOf("base", refunded.transactionHash, refunded.blockNumber);
     const r = await clients.base.getTransactionReceipt({ hash: refunded.transactionHash }).catch(() => undefined);
