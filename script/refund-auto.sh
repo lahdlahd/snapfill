@@ -3,7 +3,7 @@
 # with a 60 s deadline, then only WATCHES: it sends no refund. Reactive's Cron1000 tick (~17 min) after
 # the deadline + grace + 60 s makes SnapfillRefunder request the refund; RefundRelay executes it.
 # Expect roughly 17 to 35 minutes. Prints the refund transaction and checks it came through
-# Reactive's callback proxy.
+# Reactive's callback proxy. If the watch is interrupted, resume it with: ./script/refund-auto.sh <ORDER_ID>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a; source .env; source deployments/testnet.env; source deployments/auto-refund.env; set +a
@@ -21,7 +21,17 @@ send() {
   done
   echo "$out" >&2; return 1
 }
-status() { cast call --rpc-url "$BASE_SEPOLIA_RPC" "$ORIGIN_SETTLER" 'orders(bytes32)(uint8,address,address,uint256,uint32,uint64)' "$1" | head -1; }
+# Order status, retrying through short network drops (prints 1 = Open while the RPC is unreachable).
+status() {
+  local s
+  for _ in 1 2 3 4 5 6; do
+    if s=$(cast call --rpc-url "$BASE_SEPOLIA_RPC" "$ORIGIN_SETTLER" 'orders(bytes32)(uint8,address,address,uint256,uint32,uint64)' "$1" 2>/dev/null | head -1) && [[ -n "$s" ]]; then
+      echo "$s"; return 0
+    fi
+    sleep 5
+  done
+  echo 1
+}
 
 GRACE=$(cast call --rpc-url "$BASE_SEPOLIA_RPC" "$ORIGIN_SETTLER" 'REFUND_GRACE()(uint256)' | awk '{print $1}')
 if [[ $(cast call --rpc-url "$BASE_SEPOLIA_RPC" "$BASE_TOKEN" 'balanceOf(address)(uint256)' "$ME" | awk '{print $1}') -lt $IN ]]; then
@@ -31,6 +41,13 @@ if [[ $(python3 -c "print(int('$(cast call --rpc-url "$BASE_SEPOLIA_RPC" "$BASE_
   send "$BASE_TOKEN" 'approve(address,uint256)' "$ORIGIN_SETTLER" "$(cast max-uint)" >/dev/null
 fi
 
+if [[ -n "${1:-}" ]]; then
+  # Resume watching an order opened by an earlier run.
+  ORDER_ID=$1
+  DEADLINE=$(cast call --rpc-url "$BASE_SEPOLIA_RPC" "$ORIGIN_SETTLER" 'orders(bytes32)(uint8,address,address,uint256,uint32,uint64)' "$ORDER_ID" | sed -n 5p | awk '{print $1}')
+  OPEN_TX=unknown
+  echo "Watching order $ORDER_ID (deadline $(date -d @"$DEADLINE" +%T))."
+else
 DEADLINE=$(( $(date +%s) + 60 ))
 R=$(send "$ORIGIN_SETTLER" 'open(address,uint256,address,uint256,address,uint32)' "$BASE_TOKEN" "$IN" "$UNI_TOKEN" "$OUT" "$ME" "$DEADLINE")
 OPEN_TX=$(json "d['transactionHash']" <<<"$R")
@@ -40,6 +57,7 @@ echo "  open tx: $BASE_SCAN/$OPEN_TX"
 sleep 15
 TRACK=$(cast call --rpc-url "$LASNA_RPC" "$REFUNDER" 'tracks(bytes32)(uint8,uint32,uint32,uint8)' "$ORDER_ID" | head -1)
 [[ "$TRACK" == "1" ]] && echo "  SnapfillRefunder is tracking it (state 1 = Pending)" || echo "  SnapfillRefunder state: $TRACK (expected 1; it may need a few more seconds)"
+fi
 
 DUE=$(( DEADLINE + GRACE + 60 ))
 START=$(date +%s)
