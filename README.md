@@ -210,6 +210,11 @@ npm run bench -- --runs 20  # opens 20 real orders one at a time and times every
 npm run bench -- --runs 50 --burst 5   # 10 bursts of 5 orders sent back to back, in flight together
 ```
 
+To keep a solver online for anyone using the live demo, host `bot/` on any always-on Node service.
+It needs only one setting, `SOLVER_PRIVATE_KEY` (a key funded with Unichain Sepolia ETH); every other
+setting defaults to the live deployment. On Railway: root directory `bot`, start command `npm start`.
+It logs a status line every 10 minutes and backs off when an RPC rate-limits it.
+
 With `--burst`, orders are sent in consecutive transactions without waiting, the solver fills them all,
 and Reactive settles them independently. One watcher follows every order in flight, so the RPC load is
 the same as for a single order.

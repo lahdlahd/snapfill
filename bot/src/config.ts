@@ -1,4 +1,6 @@
-// Loads ../.env and ../deployments/testnet.env and builds viem clients for the three chains.
+// Settings come from ../.env and ../deployments/testnet.env when they exist (a local checkout), or
+// from the process environment alone (a hosted solver, e.g. on Railway). Everything except the key has
+// a default: the live testnet deployment listed in the README.
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,15 +21,27 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 for (const file of [".env", "deployments/testnet.env"]) {
   const path = resolve(ROOT, file);
-  if (!existsSync(path)) {
-    throw new Error(`Missing ${file}. Run ./script/deploy.sh first (see README).`);
-  }
-  loadEnv({ path, quiet: true });
+  if (existsSync(path)) loadEnv({ path, quiet: true });
 }
 
+const LIVE: Record<string, string> = {
+  BASE_SEPOLIA_CHAIN_ID: "84532",
+  UNICHAIN_SEPOLIA_CHAIN_ID: "1301",
+  LASNA_CHAIN_ID: "5318007",
+  BASE_SEPOLIA_RPC: "https://sepolia.base.org",
+  UNICHAIN_SEPOLIA_RPC: "https://sepolia.unichain.org",
+  LASNA_RPC: "https://lasna-rpc.rnk.dev/",
+  BASE_TOKEN: "0xfb5014a596f07392e44Cb210096eF52014dE17FF",
+  ORIGIN_SETTLER: "0x6ABdFd862F1d4Aa1eda1A71D8542c7a149194D0d",
+  UNI_TOKEN: "0x6266733C48fD7F114F68eEeb2f063063a755bf21",
+  DEST_SETTLER: "0xfb5014a596f07392e44Cb210096eF52014dE17FF",
+  REACTIVE: "0x6266733C48fD7F114F68eEeb2f063063a755bf21",
+  BASE_SEPOLIA_CALLBACK_PROXY: "0x476F44b11F5C942c58f4c8E3d0300E5710743585",
+};
+
 function need(name: string): string {
-  const v = process.env[name];
-  if (!v) throw new Error(`${name} is not set in .env or deployments/testnet.env`);
+  const v = process.env[name] || LIVE[name];
+  if (!v) throw new Error(`${name} is not set (.env, deployments/testnet.env or the environment)`);
   return v;
 }
 
@@ -77,8 +91,11 @@ function privateKey(name: string, raw: string): Hex {
   }
   return `0x${k}`;
 }
-const userKey = privateKey("PRIVATE_KEY", need("PRIVATE_KEY"));
-const solverKey = process.env.SOLVER_PRIVATE_KEY ? privateKey("SOLVER_PRIVATE_KEY", process.env.SOLVER_PRIVATE_KEY) : userKey;
+// A hosted solver only needs SOLVER_PRIVATE_KEY; the benchmark's user falls back to the same key.
+const solverKey = process.env.SOLVER_PRIVATE_KEY
+  ? privateKey("SOLVER_PRIVATE_KEY", process.env.SOLVER_PRIVATE_KEY)
+  : privateKey("PRIVATE_KEY", need("PRIVATE_KEY"));
+const userKey = process.env.PRIVATE_KEY ? privateKey("PRIVATE_KEY", process.env.PRIVATE_KEY) : solverKey;
 export const userAccount = privateKeyToAccount(userKey, { nonceManager });
 export const solverAccount =
   solverKey === userKey ? userAccount : privateKeyToAccount(solverKey, { nonceManager });

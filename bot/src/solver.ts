@@ -94,6 +94,22 @@ async function ensureInventory(minAmount: bigint) {
   }
 }
 
+const MAX_WINDOW = 1_500n;
+const HEARTBEAT_MS = num("SOLVER_HEARTBEAT_MS", 600_000); // a status line every 10 minutes; 0 turns it off
+
+/** One status line: is the bot alive, and can it keep filling? */
+async function heartbeat(head: bigint, seen: number) {
+  const me = solverAccount.address;
+  const [eth, inv] = await Promise.all([
+    pub.unichain.getBalance({ address: me }),
+    pub.unichain.readContract({ address: addr.uniToken, abi: erc20Abi, functionName: "balanceOf", args: [me] }),
+  ]);
+  log(
+    "alive",
+    `Base block ${head}, ${seen} orders seen since start, Unichain gas ${(Number(eth) / 1e18).toFixed(4)} ETH, inventory ${(Number(inv) / 1e6).toFixed(2)} sfUSD`,
+  );
+}
+
 export async function runSolver(opts: SolverOptions = {}) {
   const pollMs = opts.pollMs ?? num("SOLVER_POLL_MS", 150);
   const minFeeBps = opts.minFeeBps ?? num("SOLVER_MIN_FEE_BPS", 0);
@@ -109,6 +125,7 @@ export async function runSolver(opts: SolverOptions = {}) {
   // round trip. `from` trails the head by OVERLAP_BLOCKS, so a node that is a few blocks behind on the
   // log query cannot make the solver skip an order. Orders are de-duplicated by ID.
   let from = opts.fromBlock ?? (await pub.base.getBlockNumber());
+  let lastHead: bigint | undefined;
   const handled = new Set<Hex>();
   log("solver", `watching OriginSettler ${addr.originSettler} on Base Sepolia from block ${from}`);
   log("solver", `filling on Unichain Sepolia as ${solverAccount.address}, repaid to ${solverRepayTo}`);
@@ -117,12 +134,22 @@ export async function runSolver(opts: SolverOptions = {}) {
   // Fills are sent one at a time so the Unichain nonce sequence stays simple.
   let queue: Promise<void> = Promise.resolve();
 
+  let failures = 0;
+  let lastBeat = 0;
   while (!opts.signal?.aborted) {
     try {
+      // After an outage, never ask for more than MAX_WINDOW blocks at once (public RPCs cap the range,
+      // and orders that old are near their deadline anyway).
+      if (lastHead !== undefined && lastHead - from > MAX_WINDOW) {
+        log("solver", `behind by ${lastHead - from} blocks after an outage; skipping to the last ${MAX_WINDOW}`);
+        from = lastHead - MAX_WINDOW;
+      }
       const [logs, head] = await Promise.all([
         pub.base.getLogs({ address: addr.originSettler, event: originSettlerAbi[0], fromBlock: from, toBlock: "latest" }),
         pub.base.getBlockNumber(),
       ]);
+      lastHead = head;
+      failures = 0;
       const seenAt = Date.now();
       for (const l of logs) {
         const orderId = l.args.orderId as Hex;
@@ -131,10 +158,16 @@ export async function runSolver(opts: SolverOptions = {}) {
         queue = queue.then(() => fillOne(l as unknown as Log & { args: { orderId: Hex; order: Order } }, seenAt));
       }
       if (head - OVERLAP_BLOCKS > from) from = head - OVERLAP_BLOCKS;
+      if (HEARTBEAT_MS > 0 && Date.now() - lastBeat > HEARTBEAT_MS) {
+        lastBeat = Date.now();
+        heartbeat(head, handled.size).catch(() => {});
+      }
     } catch (e) {
+      failures++;
       log("solver", `poll error (will retry): ${String((e as Error).message).split("\n")[0]}`);
     }
-    await sleep(pollMs);
+    // Back off while the RPC is failing (rate limits), up to 5 s; full speed again after one success.
+    await sleep(failures ? Math.min(5_000, pollMs * 2 ** failures) : pollMs);
   }
   fees.stop();
 
@@ -194,10 +227,12 @@ export async function runSolver(opts: SolverOptions = {}) {
 // Run as a standalone bot.
 if (process.argv[1]?.endsWith("solver.ts")) {
   const ac = new AbortController();
-  process.on("SIGINT", () => {
-    log("solver", "stopping");
-    ac.abort();
-  });
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    process.on(sig, () => {
+      log("solver", "stopping");
+      ac.abort();
+    });
+  }
   runSolver({ signal: ac.signal }).catch((e) => {
     console.error(e);
     process.exit(1);
