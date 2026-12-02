@@ -36,5 +36,22 @@ echo "       Lasna            $(cast balance --ether --rpc-url "$LASNA_RPC" "$ME
 INV=$(cast call --rpc-url "$UNICHAIN_SEPOLIA_RPC" "$UNI_TOKEN" 'balanceOf(address)(uint256)' "$ME" | awk '{print $1}')
 echo "       solver inventory on Unichain: $(python3 -c "print($INV/1e6)") sfUSD"
 
+if [[ -f deployments/auto-refund.env ]]; then
+  source deployments/auto-refund.env
+  echo "SnapfillRefunder on Lasna ($REFUNDER)"
+  RF_BAL=$(cast balance --ether --rpc-url "$LASNA_RPC" "$REFUNDER")
+  RF_DEBT=$(cast call --rpc-url "$LASNA_RPC" "$SYSTEM" 'debt(address)(uint256)' "$REFUNDER" | awk '{print $1}')
+  echo "       balance $RF_BAL lREACT (pays every Cron1000 tick, ~84 a day, plus one react per order)"
+  echo "       orders waiting for their refund time: $(cast call --rpc-url "$LASNA_RPC" "$REFUNDER" 'queueLength()(uint256)' | awk '{print $1}')"
+  [[ "$RF_DEBT" == "0" ]] && ok "no unpaid fees" || bad "unpaid fees: $RF_DEBT wei"
+  [[ "$(cast call --rpc-url "$LASNA_RPC" "$REFUNDER" 'paused()(bool)')" == "false" ]] && ok "timer running" || bad "paused: automatic refunds are off"
+  python3 -c "import sys; sys.exit(0 if float('$RF_BAL') >= 0.5 else 1)" && ok "enough lREACT" || bad "low on lREACT"
+  echo "RefundRelay on Base Sepolia ($REFUND_RELAY)"
+  RL_BAL=$(cast balance --ether --rpc-url "$BASE_SEPOLIA_RPC" "$REFUND_RELAY")
+  RL_DEBT=$(cast call --rpc-url "$BASE_SEPOLIA_RPC" "$BASE_SEPOLIA_CALLBACK_PROXY" 'debt(address)(uint256)' "$REFUND_RELAY" | awk '{print $1}')
+  echo "       balance $RL_BAL ETH (pays for refund callbacks)"
+  [[ "$RL_DEBT" == "0" ]] && ok "no unpaid callback fees" || bad "unpaid callback fees: $RL_DEBT wei"
+fi
+
 echo
 [[ $FAIL == 0 ]] && echo "All checks passed." || { echo "Some checks need attention (marked FIX)."; exit 1; }

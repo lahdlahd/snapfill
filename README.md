@@ -65,8 +65,8 @@ Every claim above can be checked on-chain without trusting this repository:
    hash from both benchmark runs; recompute the medians from `runs.json`.
 5. **Unfilled orders come back.** An order no solver filled was refunded on Base Sepolia after its
    deadline and grace period: [`0x53e0…9a83`](https://sepolia.basescan.org/tx/0x53e01de4682f680ff683737293de9320d4148e82f27421e09e59e05524ac9a83).
-6. **The rules hold.** `forge test` runs 22 tests on Reactive's own Omni test harness, including fills
-   that must not pay, duplicates, out-of-order events and refunds.
+6. **The rules hold.** `forge test` runs 42 tests on Reactive's own Omni test harness: 22 for settlement
+   (fills that must not pay, duplicates, out-of-order events, refunds) and 20 for automatic refunds.
 
 ## Live deployment
 
@@ -157,7 +157,8 @@ Everything below was checked against Reactive's own documentation and repositori
 forge test -vv
 ```
 
-22 tests run the full loop on the real Omni system contract and callback proxies, including one with
+42 tests run on the real Omni system contract and callback proxies: 22 for the settlement loop and 20 for
+automatic refunds (`test/Refunder.t.sol`, including Reactive's cron ticks). Both suites include one with
 **real fee accounting** (`test_fullLoop_meteredFees`): the reactive contract pays for `react()` and the
 origin settler pays for the callback from their own balances, ending with no debt.
 
@@ -295,6 +296,20 @@ variables (see `app/src/lib/config.ts`).
 
 `verify.sh` uses Sourcify, the verifier Reactive's docs give for Lasna. If `ETHERSCAN_API_KEY` is set in
 `.env`, it also verifies the Base Sepolia and Unichain Sepolia contracts on Basescan and Uniscan.
+
+### 7. Automatic refunds (add-on)
+
+Two extra contracts let Reactive refund unfilled orders by itself, with the deployed contracts left
+untouched: `SnapfillRefunder` on Lasna tracks open orders and wakes on Reactive's `Cron1000` timer
+(about every 17 minutes); `RefundRelay` on Base Sepolia receives its callback and calls the existing,
+permissionless `OriginSettler.refund()`. Filled orders are never refunded automatically. The design,
+security checks and the test for each are in [docs/auto-refunds.md](docs/auto-refunds.md).
+
+```bash
+./script/deploy-refunds.sh   # deploys and wires the two contracts (REFUNDER_FUNDING, RELAY_FUNDING)
+./script/verify-refunds.sh   # Sourcify
+./script/refund-auto.sh      # opens an order no solver fills and waits for Reactive to refund it
+```
 
 ### If it stalls
 
