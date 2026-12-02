@@ -12,6 +12,9 @@ const E = {
   NEXT_PUBLIC_DEST_SETTLER: process.env.NEXT_PUBLIC_DEST_SETTLER,
   NEXT_PUBLIC_UNI_TOKEN: process.env.NEXT_PUBLIC_UNI_TOKEN,
   NEXT_PUBLIC_REACTIVE: process.env.NEXT_PUBLIC_REACTIVE,
+  NEXT_PUBLIC_REFUNDER: process.env.NEXT_PUBLIC_REFUNDER,
+  NEXT_PUBLIC_REFUND_RELAY: process.env.NEXT_PUBLIC_REFUND_RELAY,
+  NEXT_PUBLIC_AUTO_REFUND_SINCE: process.env.NEXT_PUBLIC_AUTO_REFUND_SINCE,
 };
 const env = (k: keyof typeof E, d: string) => (E[k] ? E[k]! : d);
 
@@ -48,6 +51,8 @@ export const addr = {
   destSettler: env("NEXT_PUBLIC_DEST_SETTLER", "0xfb5014a596f07392e44Cb210096eF52014dE17FF") as Address,
   uniToken: env("NEXT_PUBLIC_UNI_TOKEN", "0x6266733C48fD7F114F68eEeb2f063063a755bf21") as Address,
   reactive: env("NEXT_PUBLIC_REACTIVE", "0x6266733C48fD7F114F68eEeb2f063063a755bf21") as Address,
+  refunder: env("NEXT_PUBLIC_REFUNDER", "0x18C22E9E10328116a02B0398dB0aAf3332CC75b3") as Address,
+  refundRelay: env("NEXT_PUBLIC_REFUND_RELAY", "0x50D15D302e640A9aBe57D7c23f5a67d0a03B4692") as Address,
   callbackProxy: "0x476F44b11F5C942c58f4c8E3d0300E5710743585" as Address,
 };
 
@@ -112,3 +117,6 @@ export const sfusd = (units: bigint) => (Number(units) / 1e6).toLocaleString("en
 export const KNOWN_SOLVERS: Record<string, string> = {
   "0x6cb6a806f3c11682d8b6dd698b93609e57e54ae7": "SNAPFILL demo solver, run by the SNAPFILL team",
 };
+
+/** Orders opened after this time (unix s) are tracked by SnapfillRefunder and refunded automatically. */
+export const AUTO_REFUND_SINCE = Number(env("NEXT_PUBLIC_AUTO_REFUND_SINCE", "1796208600")); // 2 Dec 2026 10:50 UTC

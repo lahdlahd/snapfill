@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { useConnection, useSwitchChain, useWriteContract } from "wagmi";
 import { originSettlerAbi } from "@/lib/abi";
 import type { OrderRow } from "@/lib/chainStore";
-import { addr, baseSepolia, clients, sfusd, short, txUrl } from "@/lib/config";
+import { addr, AUTO_REFUND_SINCE, baseSepolia, clients, sfusd, short, txUrl } from "@/lib/config";
 import { lifecycle, type Outcome } from "@/lib/lifecycle";
 
 import { OutcomeBadge, Pips, Stages, useNow } from "./Lifecycle";
@@ -111,6 +111,11 @@ export function OrdersTable({ orders, grace, me, actions = false, empty }: { ord
         <br />
         Owner <span className="hash">{short(o.user)}</span> · recipient <span className="hash">{short(o.recipient)}</span> · deadline {clock(o.fillDeadline)}
         {lc.outcome === "expired" && ` · refundable after ${clock(lc.refundableAt)}`}
+        {(lc.outcome === "expired" || lc.outcome === "refundable") &&
+          o.opened.ts !== undefined &&
+          o.opened.ts >= AUTO_REFUND_SINCE &&
+          " · Reactive refunds it automatically on the next timer tick after that (about every 17 minutes)"}
+        {lc.outcome === "refunded" && o.refunded?.note && ` · ${o.refunded.note}`}
       </p>
       <p>
         <Link href={`/app/order?id=${o.orderId}`} className="btn small">

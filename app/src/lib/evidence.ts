@@ -15,7 +15,7 @@ import {
   type Hex,
   type PublicClient,
 } from "viem";
-import { destinationSettlerAbi, orderComponents, originSettlerAbi, reactiveReadAbi, settleAbi, snapfillReactiveAbi } from "./abi";
+import { destinationSettlerAbi, orderComponents, originSettlerAbi, reactiveReadAbi, refundRelayAbi, settleAbi, snapfillReactiveAbi } from "./abi";
 import { addr, clients, type ChainKey } from "./config";
 
 export type Order = {
@@ -48,7 +48,7 @@ export type Evidence = {
   rejected?: Step;
   settle?: Step & { solver?: Address; amount?: bigint; fillTx?: Hash; fillBlock?: bigint; reactiveArg?: Address; acceptsOnly?: Address };
   ignored?: Step;
-  refund?: Step;
+  refund?: Step & { auto?: boolean };
   checks: Check[];
   notes: string[];
 };
@@ -160,7 +160,12 @@ export async function collectEvidence(input: string): Promise<Evidence | { error
   const ignored = baseLogs.find((l) => l.eventName === "SettleIgnored");
   if (ignored) e.ignored = await stepOf("base", ignored.transactionHash, ignored.blockNumber);
   const refunded = baseLogs.find((l) => l.eventName === "Refunded");
-  if (refunded) e.refund = await stepOf("base", refunded.transactionHash, refunded.blockNumber);
+  if (refunded) {
+    e.refund = await stepOf("base", refunded.transactionHash, refunded.blockNumber);
+    const r = await clients.base.getTransactionReceipt({ hash: refunded.transactionHash }).catch(() => undefined);
+    e.refund.auto =
+      !!r && parseEventLogs({ abi: refundRelayAbi, logs: r.logs, eventName: "AutoRefunded" }).some((l) => eq(l.address, addr.refundRelay));
+  }
   if (e.status === "Refunded" && !refunded) e.notes.push("The order is refunded on-chain, but its refund transaction is outside the searched blocks.");
 
   // Unichain: the fill. A repayment names its fill directly; otherwise search near the order's time.
@@ -272,6 +277,16 @@ function checks(e: Evidence): Check[] {
     });
   }
   if (e.ignored) c.push({ label: "A late callback paid nothing", ok: true, detail: "SettleIgnored: the order was no longer open, so no funds moved." });
-  if (e.refund) c.push({ label: "Refunded to the order's owner", ok: true, detail: "Refunded on Base after the deadline and grace period." });
+  if (e.refund)
+    c.push(
+      e.refund.auto
+        ? {
+            label: "Refunded automatically by Reactive",
+            ok: eq(e.refund.to, addr.callbackProxy),
+            detail:
+              "SnapfillRefunder on Lasna requested the refund on its timer tick; the Base transaction went through Reactive's callback proxy to RefundRelay, which called OriginSettler.refund(). The funds went to the order's owner.",
+          }
+        : { label: "Refunded to the order's owner", ok: true, detail: "Refunded on Base after the deadline and grace period, sent by hand." },
+    );
   return c;
 }

@@ -253,3 +253,15 @@ export const settleAbi = [
     outputs: [],
   },
 ] as const;
+
+export const refundRelayAbi = [
+  { type: "event", name: "AutoRefunded", inputs: [{ name: "orderId", type: "bytes32", indexed: true }] },
+  {
+    type: "event",
+    name: "RefundSkipped",
+    inputs: [
+      { name: "orderId", type: "bytes32", indexed: true },
+      { name: "reason", type: "bytes", indexed: false },
+    ],
+  },
+] as const;

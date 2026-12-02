@@ -67,12 +67,15 @@ export function LiveTrack({ compact = false }: { compact?: boolean }) {
           (f.filled?.at !== undefined && f.repaid.at > f.filled.at ? `, ${((f.repaid.at - f.filled.at) / 1000).toFixed(2)} s after the fill.` : ".")
         : "Solver repaid.";
   else if (lc.outcome === "failed") caption = "This order cannot settle. See the failed stage below.";
-  else if (lc.outcome === "refunded") caption = "Refunded. Your sfUSD is back on Base Sepolia.";
-  else if (lc.outcome === "refundable") caption = "No solver filled this order. You can refund it now from Activity.";
-  else if (lc.outcome === "expired") caption = `No solver filled this order before its deadline. You can refund it after ${clockTime(lc.refundableAt)}.`;
+  else if (lc.outcome === "refunded")
+    caption = f.refunded?.note ? "Refunded automatically by Reactive. Your sfUSD is back on Base Sepolia." : "Refunded. Your sfUSD is back on Base Sepolia.";
+  else if (lc.outcome === "refundable")
+    caption = "No solver filled this order. Reactive refunds it automatically on its next timer tick (within about 17 minutes), or refund it now from Activity.";
+  else if (lc.outcome === "expired")
+    caption = `No solver filled this order before its deadline. From ${clockTime(lc.refundableAt + 60)} Reactive refunds it automatically within about 17 minutes; you can also refund it yourself from Activity.`;
   else if (f.filled) caption = f.requested ? "Reactive requested the repayment. Waiting for it to land on Base…" : "Filled on Unichain. Reactive is matching the fill to your order…";
   else if (track.quiet)
-    caption = `No solver has filled this order in 3 minutes. It stays open until ${clockTime(f.fillDeadline)}; if nothing fills it, refund it from Activity after ${clockTime(lc.refundableAt)}.`;
+    caption = `No solver has filled this order in 3 minutes. It stays open until ${clockTime(f.fillDeadline)}; if nothing fills it, Reactive refunds it automatically after ${clockTime(lc.refundableAt + 60)}.`;
   else caption = "Waiting for a solver to fill your order on Unichain…";
 
   return (

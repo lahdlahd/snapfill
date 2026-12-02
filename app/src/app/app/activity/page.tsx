@@ -49,9 +49,10 @@ export default function Activity() {
   return (
     <div className="stack">
       <p className="page-intro">
-        Your orders: those you own or receive, plus any opened from this browser. An order that no solver filled can be refunded
-        by anyone after its deadline plus a {Math.round(d.refundGrace / 60)}-minute grace period; the funds always go back to the
-        order&rsquo;s owner.
+        Your orders: those you own or receive, plus any opened from this browser. An order that no solver filled becomes
+        refundable {Math.round(d.refundGrace / 60)} minutes after its deadline. Reactive then refunds it automatically within about 17
+        minutes (orders opened from 2 Dec), and anyone can also refund it by hand here; the funds always go back to the order&rsquo;s
+        owner.
       </p>
       <section className="panel">
         <div className="panel-head">

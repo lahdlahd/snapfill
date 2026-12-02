@@ -7,6 +7,8 @@ const contracts = [
   { name: "OriginSettler", chain: "Base Sepolia", a: addr.originSettler, url: addressUrl.base, role: "Locks the user's tokens. Releases them to the solver only on a callback from Reactive, or back to the user after the deadline." },
   { name: "DestinationSettler", chain: "Unichain Sepolia", a: addr.destSettler, url: addressUrl.unichain, role: "Takes the solver's payment to the user and records the fill. Recomputes the order ID from the terms actually honoured." },
   { name: "SnapfillReactive", chain: "Reactive Lasna", a: addr.reactive, url: addressUrl.lasna, role: "Subscribed to both contracts. Matches each fill to an open order and requests the repayment callback on Base." },
+  { name: "SnapfillRefunder", chain: "Reactive Lasna", a: addr.refunder, url: addressUrl.lasna, role: "Tracks open orders and wakes on Reactive's Cron1000 timer. Requests a refund for each unfilled order past its deadline and grace period." },
+  { name: "RefundRelay", chain: "Base Sepolia", a: addr.refundRelay, url: addressUrl.base, role: "Accepts only SnapfillRefunder's callback through Reactive's proxy, and calls OriginSettler.refund(). Holds no tokens." },
 ];
 
 const states = [
@@ -103,13 +105,37 @@ export default function HowItWorks() {
         </div>
       </section>
 
+      <section className="panel prose" aria-labelledby="refund-h">
+        <h2 id="refund-h">Refund protection</h2>
+        <p className="sub">If no solver fills an order, Reactive gives the money back without anyone sending a transaction.</p>
+        <ul>
+          <li>Every order has a fill deadline. DestinationSettler rejects fills after it, so an expired order can no longer be filled or repaid.</li>
+          <li>
+            SnapfillRefunder on Lasna follows every order. A filled order is the solver&rsquo;s and is never refunded automatically; an unfilled one
+            gets a refund request on the first Cron1000 tick (about every 17 minutes) after its deadline, the grace period and a 60-second margin.
+          </li>
+          <li>
+            Reactive delivers the request to RefundRelay on Base, which calls OriginSettler&rsquo;s existing refund(). OriginSettler checks the timing
+            itself and pays only the order&rsquo;s owner, so the relay cannot refund early, twice, or to anyone else.
+          </li>
+          <li>Anyone can still refund by hand from Activity at any time after the grace period.</li>
+        </ul>
+        <p className="muted" style={{ fontSize: 14 }}>
+          Added on 2 Dec 2026 as two new contracts; the settlement contracts were not changed. Orders opened before then are refunded by hand.{" "}
+          <a href={`${REPO_URL}/blob/main/docs/auto-refunds.md`} target="_blank" rel="noreferrer">
+            Design and security review
+          </a>
+          .
+        </p>
+      </section>
+
       <section className="panel prose" aria-labelledby="limits-h">
         <h2 id="limits-h">Limits</h2>
         <ul>
           <li>Testnets and test tokens only. sfUSD has no value.</li>
           <li>One direction, Base Sepolia to Unichain Sepolia, with one demo solver run by the SNAPFILL team. Anyone can fill.</li>
           <li>Reactive repays as soon as it sees the fill, before the fill is final. A reorg on Unichain after repayment is not handled; that is the trade for speed.</li>
-          <li>If no solver fills an order, it is refundable after its deadline plus a grace period. Refunds are not automatic: anyone can send one, and the funds go to the order&rsquo;s owner.</li>
+          <li>Automatic refunds land on the first timer tick after an order becomes refundable, so up to about 17 minutes late, and only while SnapfillRefunder is funded.</li>
           <li>SNAPFILL follows the open, fill and settle flow of ERC-7683 but uses its own order format.</li>
         </ul>
       </section>

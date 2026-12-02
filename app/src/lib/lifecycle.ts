@@ -126,7 +126,7 @@ export function lifecycle(f: OrderFacts, nowS: number, refundGraceS: number): { 
     chain: "base",
     ev: f.opened,
     state: "done",
-    detail: f.refunded ? "Refunded to the order's owner" : "Funds locked on Base",
+    detail: f.refunded ? (f.refunded.note ? "Refunded automatically by Reactive" : "Refunded to the order's owner") : "Funds locked on Base",
   };
 
   return { outcome, stages: [open, fill, validate, request, repay], refundableAt };

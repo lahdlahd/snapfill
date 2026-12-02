@@ -23,7 +23,7 @@ off-chain relayer, keeper or oracle is involved.
 | Pay the user on Unichain | **A solver**: any market participant who wants the fee | Yes, the solver's own, as in every intent system |
 | Check the fill matches an open order | `SnapfillReactive` on Reactive Lasna | **No** |
 | Repay the solver on Base | Reactive's callback into `OriginSettler` | **No** |
-| Refund an unfilled order | `OriginSettler`, after the deadline, called by anyone | No |
+| Refund an unfilled order | `SnapfillRefunder` on Lasna, on Reactive's timer, through `RefundRelay` (or anyone, by hand) | **No** |
 
 The solver is a participant, not part of the protocol: anyone can fill any order, and `bot/` is just
 the demo solver. Settlement, the part SNAPFILL replaces, has no relayer, keeper or oracle.

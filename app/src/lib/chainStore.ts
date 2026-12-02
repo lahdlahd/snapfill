@@ -6,7 +6,7 @@
 //    and the chain's health records what went wrong, so the app can say which chain is failing.
 import { useSyncExternalStore } from "react";
 import type { Address, Hash, Hex, Log } from "viem";
-import { destinationSettlerAbi, originSettlerAbi, snapfillReactiveAbi } from "./abi";
+import { destinationSettlerAbi, originSettlerAbi, refundRelayAbi, snapfillReactiveAbi } from "./abi";
 import { addr, clients, errText, type ChainKey } from "./config";
 import type { OrderFacts } from "./lifecycle";
 
@@ -41,6 +41,7 @@ type Raw = {
   open: Map<Hex, { user: Address; recipient: Address; inputAmount: bigint; outputAmount: bigint; fillDeadline: number; tx: Hash; block: bigint }>;
   settled: Map<Hex, { tx: Hash; block: bigint; solver: Address; fillTx: Hash; fillBlock: bigint }>;
   refunded: Map<Hex, { tx: Hash; block: bigint }>;
+  autoRefunded: Set<Hex>; // refunded by RefundRelay on Reactive's callback
   ignored: Map<Hex, { tx: Hash }>;
   filled: Map<Hex, { tx: Hash; block: bigint; filler: Address }>;
   seen: Map<Hex, { tx: Hash }>;
@@ -62,6 +63,7 @@ const raw: Raw = {
   open: new Map(),
   settled: new Map(),
   refunded: new Map(),
+  autoRefunded: new Set(),
   ignored: new Map(),
   filled: new Map(),
   seen: new Map(),
@@ -115,7 +117,13 @@ function build(): Snapshot {
         requested: raw.requested.get(id),
         repaid: s ? { tx: s.tx, ts: at("base", s.block) } : undefined,
         ignored: raw.ignored.get(id),
-        refunded: r ? { tx: r.tx || undefined, ts: r.block >= 0n ? at("base", r.block) : undefined, note: r.tx ? undefined : "refund transaction not located" } : undefined,
+        refunded: r
+          ? {
+              tx: r.tx || undefined,
+              ts: r.block >= 0n ? at("base", r.block) : undefined,
+              note: raw.autoRefunded.has(id) ? "refunded automatically by Reactive" : r.tx ? undefined : "refund transaction not located",
+            }
+          : undefined,
         solver: s?.solver ?? f?.filler,
         filler: f?.filler,
         fillBlockNumber: f?.block ?? s?.fillBlock,
@@ -149,8 +157,14 @@ const chains: Chain[] = [
     chunk: 2_000n,
     fetch: async (fromBlock, toBlock) => {
       const logs = await clients.base.getLogs({
-        address: addr.originSettler,
-        events: [ev(originSettlerAbi, "Open"), ev(originSettlerAbi, "Settled"), ev(originSettlerAbi, "Refunded"), ev(originSettlerAbi, "SettleIgnored")] as never,
+        address: [addr.originSettler, addr.refundRelay],
+        events: [
+          ev(originSettlerAbi, "Open"),
+          ev(originSettlerAbi, "Settled"),
+          ev(originSettlerAbi, "Refunded"),
+          ev(originSettlerAbi, "SettleIgnored"),
+          ev(refundRelayAbi, "AutoRefunded"),
+        ] as never,
         fromBlock,
         toBlock,
       });
@@ -176,6 +190,7 @@ const chains: Chain[] = [
             fillBlock: l.args.fillBlockNumber as bigint,
           });
         else if (l.eventName === "Refunded") raw.refunded.set(id, { tx: l.transactionHash!, block: l.blockNumber! });
+        else if (l.eventName === "AutoRefunded" && l.address.toLowerCase() === addr.refundRelay.toLowerCase()) raw.autoRefunded.add(id);
         else if (l.eventName === "SettleIgnored") raw.ignored.set(id, { tx: l.transactionHash! });
       }
     },

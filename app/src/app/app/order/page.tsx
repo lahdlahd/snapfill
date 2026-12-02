@@ -152,7 +152,12 @@ function View() {
                   t0={t0}
                 />
                 {ev.refund ? (
-                  <StepRow title="Refunded" what="Locked sfUSD returned to the order's owner" step={ev.refund} t0={t0} />
+                  <StepRow
+                    title={ev.refund.auto ? "Refunded automatically by Reactive" : "Refunded"}
+                    what={ev.refund.auto ? "SnapfillRefunder's callback, through RefundRelay, returned the locked sfUSD to its owner" : "Locked sfUSD returned to the order's owner"}
+                    step={ev.refund}
+                    t0={t0}
+                  />
                 ) : (
                   <StepRow
                     title="Solver repaid by Reactive's callback"
