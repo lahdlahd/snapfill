@@ -10,6 +10,7 @@ export type SolverOrder = {
   orderId: Hex;
   fillTx: string;
   settleTx?: string;
+  fromState?: boolean; // repayment confirmed from contract state, not from an indexed event
   fillTs?: number;
   openTs?: number;
   settleTs?: number;
@@ -67,6 +68,7 @@ export function solverStats(records: Iterable<Rec>, nowS: number): SolverStats[]
     if (r.settle) state = "repaid";
     else if (r.rejectedTx) (state = "failed"), (why = "Reactive rejected the fill");
     else if (r.ignoredTx) (state = "failed"), (why = "the order was no longer open when the callback arrived");
+    else if (r.refundTx || r.refundedFromState) (state = "failed"), (why = "refunded to the user instead of repaid");
     else if (r.fill.ts !== undefined && nowS - r.fill.ts > STALL_S) (state = "failed"), (why = "not repaid within 10 minutes");
     else state = "waiting";
     const list = by.get(key) ?? [];
@@ -74,6 +76,7 @@ export function solverStats(records: Iterable<Rec>, nowS: number): SolverStats[]
       orderId: r.orderId,
       fillTx: r.fill.tx,
       settleTx: r.settle?.tx,
+      fromState: r.settle?.fromState,
       fillTs: r.fill.ts,
       openTs: r.openTs,
       settleTs: r.settle?.ts,

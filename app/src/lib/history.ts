@@ -7,7 +7,7 @@
 import { decodeEventLog, type Address, type Hash, type Hex } from "viem";
 import { destinationSettlerAbi, originSettlerAbi } from "./abi";
 import type { OrderRow } from "./chainStore";
-import { addr } from "./config";
+import { addr, clients } from "./config";
 
 const API = {
   base: "https://base-sepolia.blockscout.com/api/v2",
@@ -23,8 +23,9 @@ export type Rec = {
   openTx?: Hash;
   openTs?: number;
   fill?: { tx: Hash; ts?: number; filler: Address; repayTo: Address; outputAmount: bigint };
-  settle?: { tx: Hash; ts?: number; solver: Address; amount: bigint };
+  settle?: { tx?: Hash; ts?: number; solver: Address; amount: bigint; fromState?: boolean };
   refundTx?: Hash;
+  refundedFromState?: boolean;
   ignoredTx?: Hash;
   rejectedTx?: Hash;
 };
@@ -123,4 +124,36 @@ export function mergeLive(m: Map<Hex, Rec>, rows: OrderRow[]) {
     if (o.rejected?.tx) r.rejectedTx ??= o.rejected.tx;
   }
   return m;
+}
+
+/**
+ * The explorer's index can lag behind the chain. Any fill with no repayment or refund on record is
+ * checked against OriginSettler.orders() directly, so a lagging index can never make a repaid order
+ * look failed. Orders confirmed this way have no repayment transaction or time on record and are
+ * left out of the timing figures.
+ */
+export async function reconcile(m: Map<Hex, Rec>): Promise<number> {
+  const open = [...m.values()].filter((r) => r.fill && !r.settle && !r.refundTx && !r.ignoredTx);
+  let fixed = 0;
+  // Plain reads, four at a time (no multicall contract is assumed on the chain).
+  for (let i = 0; i < open.length; i += 4) {
+    const batch = open.slice(i, i + 4);
+    await Promise.all(
+      batch.map(async (r) => {
+        const x = await clients.base
+          .readContract({ address: addr.originSettler, abi: originSettlerAbi, functionName: "orders", args: [r.orderId] })
+          .catch(() => undefined);
+        if (!x) return;
+        const [st, , , inputAmount] = x;
+        if (st === 2) {
+          r.settle = { solver: r.fill!.repayTo, amount: r.inputAmount ?? inputAmount, fromState: true };
+          fixed++;
+        } else if (st === 3) {
+          r.refundedFromState = true;
+          fixed++;
+        }
+      }),
+    );
+  }
+  return fixed;
 }

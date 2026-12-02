@@ -65,7 +65,15 @@ Every claim above can be checked on-chain without trusting this repository:
    hash from both benchmark runs; recompute the medians from `runs.json`.
 5. **Unfilled orders come back.** An order no solver filled was refunded on Base Sepolia after its
    deadline and grace period: [`0x53e0…9a83`](https://sepolia.basescan.org/tx/0x53e01de4682f680ff683737293de9320d4148e82f27421e09e59e05524ac9a83).
-6. **The rules hold.** `forge test` runs 42 tests on Reactive's own Omni test harness: 22 for settlement
+6. **Reactive refunds them by itself.** Order `0x4e4f…0a06` (2 Dec) was opened so no solver would fill
+   it, and nobody refunded it by hand. `SnapfillRefunder` tracked it
+   ([`0xafff…be41`](https://lasna.reactscan.net/tx/0xafff53023fad020f390a18a0f6c471b7307f9bf41d697d70edef5d96602abe41)),
+   its timer tick requested the refund about 8 minutes after the order became refundable
+   ([`0x2209…5422`](https://lasna.reactscan.net/tx/0x2209d33f183cab7e9e8dc2dbb40e69075348f40c4fa1b4fba64f51fed6765422)),
+   and it saw the `Refunded` event from Base one Lasna block later
+   ([`0xd290…1340`](https://lasna.reactscan.net/tx/0xd290a00ce441aed1d7f93d82455c01ce27b96423c61e52d971c082eda1521340)).
+   An order filled the same day was dropped from refund tracking the moment its fill arrived.
+7. **The rules hold.** `forge test` runs 42 tests on Reactive's own Omni test harness: 22 for settlement
    (fills that must not pay, duplicates, out-of-order events, refunds) and 20 for automatic refunds.
 
 ## Live deployment
@@ -77,9 +85,11 @@ Every claim above can be checked on-chain without trusting this repository:
 | `TestToken` (sfUSD) | Base Sepolia | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.basescan.org/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) | [Sourcify, exact match](https://repo.sourcify.dev/84532/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
 | `DestinationSettler` | Unichain Sepolia (1301) | [`0xfb5014a596f07392e44Cb210096eF52014dE17FF`](https://sepolia.uniscan.xyz/address/0xfb5014a596f07392e44Cb210096eF52014dE17FF) | [Sourcify, exact match](https://repo.sourcify.dev/1301/0xfb5014a596f07392e44Cb210096eF52014dE17FF) |
 | `TestToken` (sfUSD) | Unichain Sepolia | [`0x6266733C48fD7F114F68eEeb2f063063a755bf21`](https://sepolia.uniscan.xyz/address/0x6266733C48fD7F114F68eEeb2f063063a755bf21) | [Sourcify, exact match](https://repo.sourcify.dev/1301/0x6266733C48fD7F114F68eEeb2f063063a755bf21) |
+| `SnapfillRefunder` (add-on, 2 Dec) | Reactive Lasna | [`0x18C22E9E10328116a02B0398dB0aAf3332CC75b3`](https://lasna.reactscan.net/address/0x18C22E9E10328116a02B0398dB0aAf3332CC75b3) | [Sourcify, exact match](https://repo.sourcify.dev/5318007/0x18C22E9E10328116a02B0398dB0aAf3332CC75b3) |
+| `RefundRelay` (add-on, 2 Dec) | Base Sepolia | [`0x50D15D302e640A9aBe57D7c23f5a67d0a03B4692`](https://sepolia.basescan.org/address/0x50D15D302e640A9aBe57D7c23f5a67d0a03B4692) | [Sourcify, exact match](https://repo.sourcify.dev/84532/0x50D15D302e640A9aBe57D7c23f5a67d0a03B4692) |
 
-All five contracts are verified on Sourcify with an exact match of both creation and runtime bytecode
-(1 Dec 2026).
+All seven contracts are verified on Sourcify with an exact match of both creation and runtime bytecode
+(1–2 Dec 2026).
 
 Some addresses repeat across chains because the deployer wallet's nonce started at 0 on each chain.
 The callback that pays the solver is delivered by Reactive's Base Sepolia callback proxy

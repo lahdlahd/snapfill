@@ -6,10 +6,16 @@ import { IconAlert, IconExternal, IconInfo } from "@/components/Icons";
 import { useNow } from "@/components/Lifecycle";
 import { useChainData } from "@/lib/chainStore";
 import { addressUrl, errText, KNOWN_SOLVERS, REPO_URL, sfusd, short, txUrl } from "@/lib/config";
-import { loadHistory, mergeLive, type Rec } from "@/lib/history";
+import { loadHistory, mergeLive, reconcile, type Rec } from "@/lib/history";
 import { MIN_FOR_SCORE, SCORE_FORMULA, solverStats, STALL_S, type SolverStats } from "@/lib/solvers";
 
-type Loaded = { records: Map<`0x${string}`, Rec>; since?: number; complete: boolean; pages: { base: number; unichain: number } };
+type Loaded = {
+  records: Map<`0x${string}`, Rec>;
+  since?: number;
+  complete: boolean;
+  pages: { base: number; unichain: number };
+  reconciled?: number;
+};
 
 const day = (s?: number) => (s === undefined ? "–" : new Date(s * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC");
 const pct = (x?: number) => (x === undefined ? "–" : `${(x * 100).toFixed(x === 1 ? 0 : 1)}%`);
@@ -188,7 +194,11 @@ function Profile({ s }: { s: SolverStats }) {
                       </a>
                     </td>
                     <td>
-                      {o.settleTx ? (
+                      {o.fromState ? (
+                        <span className="muted" title="The explorer index has not caught up; OriginSettler.orders() says Settled">
+                          repaid, per contract state
+                        </span>
+                      ) : o.settleTx ? (
                         <a href={txUrl.base(o.settleTx)} target="_blank" rel="noreferrer" className="hash">
                           {short(o.settleTx)} <IconExternal />
                         </a>
@@ -222,11 +232,27 @@ export default function Solvers() {
     };
   }, []);
 
-  const stats = useMemo(() => {
+  // Fills without a repayment on record are checked against the contract once the live hour is in.
+  const [rev, setRev] = useState(0);
+  const merged = useMemo(() => {
     const m = new Map(hist.data?.records ?? []);
     mergeLive(m, d.orders);
-    return solverStats(m.values(), nowS);
-  }, [hist.data, d.orders, nowS]);
+    return m;
+  }, [hist.data, d.orders]);
+  useEffect(() => {
+    if (!hist.data || !d.loaded.base || hist.data.reconciled !== undefined) return;
+    reconcile(merged)
+      .then((n) => {
+        hist.data!.reconciled = n;
+        // keep the corrections in the history map so they survive later merges
+        for (const [id, r] of merged) if (r.settle?.fromState || r.refundedFromState) hist.data!.records.set(id, r);
+        setRev((x) => x + 1);
+      })
+      .catch(() => {
+        hist.data!.reconciled = 0;
+      });
+  }, [hist.data, d.loaded.base, merged]);
+  const stats = useMemo(() => solverStats(merged.values(), nowS), [merged, nowS, rev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ready = !hist.loading && d.loaded.base;
   const selected = stats.find((s) => s.solver === pick) ?? stats[0];
@@ -247,6 +273,7 @@ export default function Solvers() {
               {hist.data.complete ? "" : " (older events beyond the page limit are not included)"}, from Blockscout&rsquo;s public index of Base
               Sepolia and Unichain Sepolia, decoded here with SNAPFILL&rsquo;s own ABI. The last hour is also read directly from the chains.
               Reactive rejections on Lasna are included for the last hour only.
+              {hist.data.reconciled ? ` ${hist.data.reconciled} fills newer than the index were confirmed against OriginSettler's state directly.` : ""}
             </>
           ) : hist.err ? (
             <>
