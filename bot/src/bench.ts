@@ -132,6 +132,8 @@ async function sendOpen(i: number): Promise<Run> {
   return run;
 }
 
+let otherSolver = false;
+
 /** Follows one sent order to repayment (or a timeout) and records every leg. */
 async function track(run: Run): Promise<Run> {
   const i = run.i;
@@ -161,6 +163,13 @@ async function track(run: Run): Promise<Run> {
   if (st) {
     run.settleSeenAt = st.at;
     run.settleTx = st.tx;
+  }
+  if (run.settleTx && !run.fillTx) {
+    // Repaid on Base, but not for a fill this run made: another solver with access to the order filled it first.
+    run.error = "filled by another solver";
+    otherSolver = true;
+    log(`#${i}`, `SKIPPED: repaid for a fill this benchmark did not make. Another solver is running (is Railway paused?)`);
+    return run;
   }
   if (!run.settleTx || !run.fillTx) {
     run.error = !run.fillTx ? "not filled" : !run.reactTx ? "no Reactive settlement request" : "callback not delivered";
@@ -243,6 +252,12 @@ async function main() {
       }),
     );
     runs.push(...done);
+    if (otherSolver) {
+      log("bench", "STOPPED: another solver is filling these orders, so the timings would not be this solver's.");
+      log("bench", "Stop the other solver (Railway: remove the Active deployment), then run the benchmark again.");
+      process.exitCode = 1;
+      break;
+    }
     if (i + BURST <= RUNS && !stop) await sleep(GAP_MS);
   }
   watchAc.abort();
