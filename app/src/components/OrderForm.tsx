@@ -2,10 +2,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { isAddress, maxUint256, parseEventLogs, parseUnits, type Address, type Hash } from "viem";
-import { useConnection, useSwitchChain, useWriteContract } from "wagmi";
+import { useConnection, useDisconnect, useSwitchChain, useWriteContract } from "wagmi";
 import { erc20Abi, originSettlerAbi } from "@/lib/abi";
 import { useChainData } from "@/lib/chainStore";
-import { addr, baseSepolia, clients, errText, sfusd } from "@/lib/config";
+import { addr, baseSepolia, clients, errText, sfusd, walletErr } from "@/lib/config";
 import { rememberOrder } from "@/lib/lookup";
 import { startBlocks } from "@/lib/useOrderTrack";
 import { useTrack } from "./AppState";
@@ -29,6 +29,8 @@ export function OrderForm() {
   const [balErr, setBalErr] = useState<string>();
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState<string>();
+  const [reconnect, setReconnect] = useState(false);
+  const disconnect = useDisconnect();
 
   const units = (() => {
     try {
@@ -74,14 +76,16 @@ export function OrderForm() {
 
   async function send(label: string, fn: () => Promise<Hash>, after?: (hash: Hash) => Promise<void>) {
     setError(undefined);
+    setReconnect(false);
     setPending(label);
     try {
       const hash = await fn();
       await after?.(hash);
       await refresh();
     } catch (e) {
-      const msg = String((e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? e);
-      setError(/rejected|denied/i.test(msg) ? "You rejected the request in your wallet." : msg.split("\n")[0]);
+      const w = walletErr(e);
+      setError(w.text);
+      setReconnect(!!w.reconnect);
     } finally {
       setPending(undefined);
     }
@@ -250,6 +254,14 @@ export function OrderForm() {
           <p className="form-status" aria-live="polite">
             {pending}
             {error && <span className="error-text">{error}</span>}
+            {reconnect && (
+              <>
+                {" "}
+                <button className="link-btn" onClick={() => disconnect.mutate()}>
+                  Disconnect, then connect again from the top right
+                </button>
+              </>
+            )}
           </p>
         </>
       )}

@@ -120,3 +120,14 @@ export const KNOWN_SOLVERS: Record<string, string> = {
 
 /** Orders opened after this time (unix s) are tracked by SnapfillRefunder and refunded automatically. */
 export const AUTO_REFUND_SINCE = Number(env("NEXT_PUBLIC_AUTO_REFUND_SINCE", "1796208600")); // 2 Dec 2026 10:50 UTC
+
+/** A wallet error in plain words. Returns "reconnect" when the wallet no longer authorises this site. */
+export function walletErr(e: unknown): { text: string; reconnect?: boolean } {
+  const err = e as { shortMessage?: string; message?: string; code?: number; cause?: { code?: number } };
+  const msg = String(err.shortMessage ?? err.message ?? e);
+  const code = err.code ?? err.cause?.code;
+  if (code === 4001 || /rejected|denied/i.test(msg)) return { text: "You rejected the request in your wallet." };
+  if (code === 4100 || /not been authorized|unauthorized/i.test(msg))
+    return { text: "Your wallet no longer authorises this site (it may be locked, or set to another account). Unlock it, then reconnect.", reconnect: true };
+  return { text: msg.split("\n")[0] };
+}

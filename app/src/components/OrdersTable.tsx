@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { useConnection, useSwitchChain, useWriteContract } from "wagmi";
 import { originSettlerAbi } from "@/lib/abi";
 import type { OrderRow } from "@/lib/chainStore";
-import { addr, AUTO_REFUND_SINCE, baseSepolia, clients, sfusd, short, txUrl } from "@/lib/config";
+import { addr, AUTO_REFUND_SINCE, baseSepolia, clients, sfusd, short, txUrl, walletErr } from "@/lib/config";
 import { lifecycle, type Outcome } from "@/lib/lifecycle";
 
 import { OutcomeBadge, Pips, Stages, useNow } from "./Lifecycle";
@@ -69,8 +69,8 @@ export function RefundButton({ o, onDone }: { o: OrderRow; onDone?: () => void }
       setState("Refund confirmed. It will show here in a few seconds.");
       onDone?.();
     } catch (e) {
-      const m = String((e as { shortMessage?: string }).shortMessage ?? (e as Error).message).split("\n")[0];
-      setErr(/rejected|denied/i.test(m) ? "You rejected the refund in your wallet." : /NotRefundable/.test(m) ? "Not refundable yet, or already settled." : m);
+      const w = walletErr(e);
+      setErr(/NotRefundable/.test(w.text) ? "Not refundable yet, or already settled." : w.text);
       setState(undefined);
     }
   };
