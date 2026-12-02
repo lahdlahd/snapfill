@@ -70,6 +70,8 @@ Every claim above can be checked on-chain without trusting this repository:
    ([`0xafff…be41`](https://lasna.reactscan.net/tx/0xafff53023fad020f390a18a0f6c471b7307f9bf41d697d70edef5d96602abe41)),
    its timer tick requested the refund about 8 minutes after the order became refundable
    ([`0x2209…5422`](https://lasna.reactscan.net/tx/0x2209d33f183cab7e9e8dc2dbb40e69075348f40c4fa1b4fba64f51fed6765422)),
+   Reactive's callback proxy delivered it to `RefundRelay` on Base Sepolia, which returned the 5 sfUSD to
+   the owner ([`0xc732…58bb`](https://sepolia.basescan.org/tx/0xc732778798a3b89651d3debc581a2c001b83a1fdd47cff3dad11e3040f3b58bb)),
    and it saw the `Refunded` event from Base one Lasna block later
    ([`0xd290…1340`](https://lasna.reactscan.net/tx/0xd290a00ce441aed1d7f93d82455c01ce27b96423c61e52d971c082eda1521340)).
    An order filled the same day was dropped from refund tracking the moment its fill arrived.
