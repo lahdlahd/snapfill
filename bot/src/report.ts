@@ -38,6 +38,7 @@ export type Meta = {
   outAmount: string;
   gapMs: number;
   pollMs: number;
+  burst?: number; // orders sent back to back and in flight together (1 = one at a time)
 };
 
 const link = (h: string | undefined, url: string) => (h ? `[${short(h)}](${url}${h})` : "–");
@@ -87,7 +88,9 @@ export function writeReport(dir: string, meta: Meta, runs: Run[]) {
     `- Route: Base Sepolia (${base.id}) → Unichain Sepolia → Reactive Lasna → Base Sepolia`,
     `- Orders: ${runs.length} opened, **${ok.length} settled**, ${runs.length - ok.length} failed`,
     `- Order size: ${Number(meta.inAmount) / 1e6} sfUSD locked, ${Number(meta.outAmount) / 1e6} sfUSD delivered`,
-    `- One order in flight at a time, ${meta.gapMs} ms apart`,
+    (meta.burst ?? 1) > 1
+      ? `- Bursts of ${meta.burst} orders sent back to back and in flight together, ${meta.gapMs} ms between bursts`
+      : `- One order in flight at a time, ${meta.gapMs} ms apart`,
     ``,
     `## Results (milliseconds, wall clock)`,
     ``,
@@ -103,7 +106,7 @@ export function writeReport(dir: string, meta: Meta, runs: Run[]) {
     ``,
     `- All wall-clock times are on one machine's clock. "Fill confirmed" is when the solver's fill receipt came back;`,
     `  "Fill submitted" is just before the fill was sent, so it also counts the time for Unichain to include it.`,
-    `- Reactive and settlement events are found by polling each chain's RPC every ${meta.pollMs} ms, so each "seen" time`,
+    `- Reactive and settlement events are found by one watcher polling each chain's RPC every ${meta.pollMs} ms, so each "seen" time`,
     `  can be up to one polling interval plus one RPC round trip later than the event really happened. The real`,
     `  latency is therefore at most what is shown here.`,
     `- When the settlement on Base was found before the Reactive log on Lasna (the Lasna RPC answering late), that run`,

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useConnection } from "wagmi";
 import { useTrack } from "@/components/AppState";
-import { ChainHealth, SolverStatus } from "@/components/ChainHealth";
+import { ChainHealth, SettlementFunds, SolverStatus } from "@/components/ChainHealth";
 import { LiveTrack } from "@/components/LiveTrack";
 import { useNow } from "@/components/Lifecycle";
 import { isMine, OrdersTable } from "@/components/OrdersTable";
@@ -69,6 +69,7 @@ export default function Overview() {
             </Link>
           </div>
           <ChainHealth />
+          <SettlementFunds />
           <p style={{ marginTop: 16, fontSize: 15 }}>
             <SolverStatus />
           </p>

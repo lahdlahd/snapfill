@@ -86,7 +86,10 @@ export default function Landing() {
 
         <section className="band" id="how" aria-labelledby="how-h">
           <h2 id="how-h">How it works</h2>
-          <p className="lede">Three contracts on three chains. The middle one runs on Reactive Network and is the only thing that can release funds.</p>
+          <p className="lede">
+            Three contracts on three chains. The middle one runs on Reactive Network and is the only thing that can release funds.
+            The solver is any market participant who chooses to fill; settling it needs no bot, relayer or keeper.
+          </p>
           <ol className="steps-list">
             <li>
               <h3>The user opens an order</h3>

@@ -1,6 +1,9 @@
 "use client";
+import { useEffect, useState } from "react";
+import { formatEther } from "viem";
+import { payableAbi } from "@/lib/abi";
 import { useChainData } from "@/lib/chainStore";
-import { CHAIN_NAME, RPC, type ChainKey } from "@/lib/config";
+import { addr, CHAIN_NAME, clients, RPC, type ChainKey } from "@/lib/config";
 import { useNow } from "./Lifecycle";
 
 const host = (u: string) => {
@@ -64,5 +67,61 @@ export function SolverStatus() {
     <span>
       Last fill by a solver: <strong>{text}</strong>.{age > 900 && " The demo solver may be offline."}
     </span>
+  );
+}
+
+const PER_ORDER_LREACT = 0.032; // measured on Lasna, 30 Nov 2026
+
+type Funds = { rc?: bigint; rcDebt?: bigint; os?: bigint; osDebt?: bigint };
+
+/**
+ * Reactive and the callback proxy only act for contracts with no unpaid fees, so the funding of both
+ * contracts decides whether settlement can happen at all. Read every 30 s.
+ */
+export function SettlementFunds() {
+  const [f, setF] = useState<Funds>({});
+  useEffect(() => {
+    let live = true;
+    const read = async () => {
+      const [rc, rcDebt, os, osDebt] = await Promise.all([
+        clients.lasna.getBalance({ address: addr.reactive }).catch(() => undefined),
+        clients.lasna
+          .readContract({ address: "0x8888888888888888888888888888888888888888", abi: payableAbi, functionName: "debt", args: [addr.reactive] })
+          .catch(() => undefined),
+        clients.base.getBalance({ address: addr.originSettler }).catch(() => undefined),
+        clients.base.readContract({ address: addr.callbackProxy, abi: payableAbi, functionName: "debt", args: [addr.originSettler] }).catch(() => undefined),
+      ]);
+      if (live) setF({ rc, rcDebt, os, osDebt });
+    };
+    read();
+    const t = setInterval(read, 30_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  const lreact = f.rc !== undefined ? Number(formatEther(f.rc)) : undefined;
+  const orders = lreact !== undefined ? Math.floor(lreact / PER_ORDER_LREACT) : undefined;
+  const blocked = (f.rcDebt ?? 0n) > 0n || (f.osDebt ?? 0n) > 0n;
+  return (
+    <div className="health" style={{ marginTop: 12 }}>
+      <div className="health-row">
+        <span className={`dot ${blocked ? "retrying" : lreact === undefined ? "connecting" : orders! < 10 ? "connecting" : "ok"}`} aria-hidden />
+        <span style={{ minWidth: 0 }}>
+          <span className="name">Settlement funding</span>
+          <span className="meta" style={{ display: "block" }}>
+            {lreact === undefined
+              ? "Reading balances…"
+              : blocked
+                ? "A contract has unpaid fees, so Reactive will not settle until it is topped up."
+                : `SnapfillReactive ${lreact.toFixed(2)} lREACT on Lasna (about ${orders} orders). OriginSettler ${f.os !== undefined ? Number(formatEther(f.os)).toFixed(4) : "…"} ETH for callbacks on Base`}
+          </span>
+        </span>
+        <span className="state">
+          {blocked ? <span style={{ color: "#fca5a5" }}>Blocked</span> : orders !== undefined && orders < 10 ? <span style={{ color: "#fcd34d" }}>Low</span> : null}
+        </span>
+      </div>
+    </div>
   );
 }

@@ -15,6 +15,19 @@ off-chain relayer, keeper or oracle is involved.
 
 **Live demo: https://snapfill-five.vercel.app** (connect a wallet on Base Sepolia, open an order and watch each stage settle on-chain).
 
+## What runs where
+
+| Step | Who does it | Off-chain software? |
+|---|---|---|
+| Lock the user's funds | `OriginSettler` on Base Sepolia | No |
+| Pay the user on Unichain | **A solver**: any market participant who wants the fee | Yes, the solver's own, as in every intent system |
+| Check the fill matches an open order | `SnapfillReactive` on Reactive Lasna | **No** |
+| Repay the solver on Base | Reactive's callback into `OriginSettler` | **No** |
+| Refund an unfilled order | `OriginSettler`, after the deadline, called by anyone | No |
+
+The solver is a participant, not part of the protocol: anyone can fill any order, and `bot/` is just
+the demo solver. Settlement, the part SNAPFILL replaces, has no relayer, keeper or oracle.
+
 ## Measured on testnet
 
 20 real orders, one at a time, on 30 Nov 2026 ([full report with every transaction](docs/benchmarks/2026-11-30-20-orders-fast-solver.md)).
@@ -194,7 +207,12 @@ Needs Node 20 or newer.
 cd bot && npm install
 npm run solver              # a standalone solver: fills every new order it can, until Ctrl+C
 npm run bench -- --runs 20  # opens 20 real orders one at a time and times every leg
+npm run bench -- --runs 50 --burst 5   # 10 bursts of 5 orders sent back to back, in flight together
 ```
+
+With `--burst`, orders are sent in consecutive transactions without waiting, the solver fills them all,
+and Reactive settles them independently. One watcher follows every order in flight, so the RPC load is
+the same as for a single order.
 
 The solver watches `Open` on Base Sepolia and fills on Unichain Sepolia. It checks each order first:
 right settlers and tokens, enough time before the deadline, and it never pays out more than the order
