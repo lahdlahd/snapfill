@@ -71,6 +71,10 @@ export function SolverStatus() {
 }
 
 const PER_ORDER_LREACT = 0.032; // measured on Lasna, 30 Nov 2026
+const SYSTEM = "0x8888888888888888888888888888888888888888" as const;
+const reservesAbi = [
+  { type: "function", name: "reserves", stateMutability: "view", inputs: [{ name: "contract_", type: "address" }], outputs: [{ type: "uint256" }] },
+] as const;
 
 type Funds = { rc?: bigint; rcDebt?: bigint; os?: bigint; osDebt?: bigint };
 
@@ -83,14 +87,22 @@ export function SettlementFunds() {
   useEffect(() => {
     let live = true;
     const read = async () => {
-      const [rc, rcDebt, os, osDebt] = await Promise.all([
+      // Funds are the contract's own balance plus what was prepaid for it with depositTo (reserves),
+      // which Reactive charges first.
+      const reserves = (c: "lasna" | "base", payer: `0x${string}`, who: `0x${string}`) =>
+        clients[c].readContract({ address: payer, abi: reservesAbi, functionName: "reserves", args: [who] }).catch(() => 0n);
+      const [rcOwn, rcRes, rcDebt, osOwn, osRes, osDebt] = await Promise.all([
         clients.lasna.getBalance({ address: addr.reactive }).catch(() => undefined),
+        reserves("lasna", SYSTEM, addr.reactive),
         clients.lasna
-          .readContract({ address: "0x8888888888888888888888888888888888888888", abi: payableAbi, functionName: "debt", args: [addr.reactive] })
+          .readContract({ address: SYSTEM, abi: payableAbi, functionName: "debt", args: [addr.reactive] })
           .catch(() => undefined),
         clients.base.getBalance({ address: addr.originSettler }).catch(() => undefined),
+        reserves("base", addr.callbackProxy, addr.originSettler),
         clients.base.readContract({ address: addr.callbackProxy, abi: payableAbi, functionName: "debt", args: [addr.originSettler] }).catch(() => undefined),
       ]);
+      const rc = rcOwn === undefined ? undefined : rcOwn + rcRes;
+      const os = osOwn === undefined ? undefined : osOwn + osRes;
       if (live) setF({ rc, rcDebt, os, osDebt });
     };
     read();
