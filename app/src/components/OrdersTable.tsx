@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { Fragment, useState } from "react";
 import { useConnection, useSwitchChain, useWriteContract } from "wagmi";
 import { originSettlerAbi } from "@/lib/abi";
@@ -110,6 +111,11 @@ export function OrdersTable({ orders, grace, me, actions = false, empty }: { ord
         <br />
         Owner <span className="hash">{short(o.user)}</span> · recipient <span className="hash">{short(o.recipient)}</span> · deadline {clock(o.fillDeadline)}
         {lc.outcome === "expired" && ` · refundable after ${clock(lc.refundableAt)}`}
+      </p>
+      <p>
+        <Link href={`/app/order?id=${o.orderId}`} className="btn small">
+          Full on-chain evidence
+        </Link>
       </p>
       {lc.outcome === "refundable" && <RefundButton o={o} />}
     </div>

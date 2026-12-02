@@ -107,3 +107,8 @@ export const errText = (e: unknown) => {
   return m;
 };
 export const sfusd = (units: bigint) => (Number(units) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/** Solvers whose operator is known. Anyone else who fills is shown by address only. */
+export const KNOWN_SOLVERS: Record<string, string> = {
+  "0x6cb6a806f3c11682d8b6dd698b93609e57e54ae7": "SNAPFILL demo solver, run by the SNAPFILL team",
+};

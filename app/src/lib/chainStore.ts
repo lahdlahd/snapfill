@@ -33,6 +33,7 @@ export type OrderRow = OrderFacts & {
   outputAmount: bigint;
   openBlock: bigint;
   solver?: Address;
+  filler?: Address;
   fillBlockNumber?: bigint;
 };
 
@@ -116,6 +117,7 @@ function build(): Snapshot {
         ignored: raw.ignored.get(id),
         refunded: r ? { tx: r.tx || undefined, ts: r.block >= 0n ? at("base", r.block) : undefined, note: r.tx ? undefined : "refund transaction not located" } : undefined,
         solver: s?.solver ?? f?.filler,
+        filler: f?.filler,
         fillBlockNumber: f?.block ?? s?.fillBlock,
       };
     });
@@ -233,9 +235,11 @@ async function fillTimestamps() {
     const s = raw.settled.get(id);
     if (s) want.push(["base", s.block]);
     const r = raw.refunded.get(id);
-    if (r) want.push(["base", r.block]);
+    if (r && r.block >= 0n) want.push(["base", r.block]);
+    const f = raw.filled.get(id);
+    if (f) want.push(["unichain", f.block]);
   }
-  const missing = want.filter(([c, b]) => !ts.has(`${c}:${b}`)).slice(0, 8);
+  const missing = want.filter(([c, b]) => !ts.has(`${c}:${b}`)).slice(0, 10);
   for (const [c, b] of missing) await blockTs(c, b).catch(() => undefined);
 
   const latest = [...raw.filled.values()].reduce<bigint | undefined>((a, f) => (a === undefined || f.block > a ? f.block : a), undefined);

@@ -1670,3 +1670,9 @@ tr.detail-row td {
     background: linear-gradient(90deg, var(--side) 247px, var(--line) 247px, var(--line) 248px, var(--bg) 248px);
   }
 }
+.legend-states .stage::before {
+  display: none;
+}
+.legend-states .stage-dot {
+  flex: none;
+}

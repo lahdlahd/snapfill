@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useChainData } from "@/lib/chainStore";
 import { REPO_URL } from "@/lib/config";
 import { AppState, useTrack } from "./AppState";
-import { IconChart, IconHistory, IconLive, IconMenu, IconOverview, IconPlus, IconRoute, Mark } from "./Icons";
+import { IconChart, IconHistory, IconLive, IconMenu, IconOverview, IconPlus, IconRoute, IconSolvers, Mark } from "./Icons";
 import { WalletButton } from "./WalletButton";
 
 export const NAV = [
@@ -13,6 +13,7 @@ export const NAV = [
   { href: "/app/create", label: "Create order", icon: IconPlus },
   { href: "/app/orders", label: "Live orders", icon: IconLive },
   { href: "/app/activity", label: "Activity", icon: IconHistory },
+  { href: "/app/solvers", label: "Solvers", icon: IconSolvers },
   { href: "/app/how-it-works", label: "How it works", icon: IconRoute },
   { href: "/app/performance", label: "Performance", icon: IconChart },
 ] as const;
@@ -38,7 +39,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   const { track } = useTrack();
   const inFlight = !!track && !track.finished;
-  const current = NAV.find((n) => n.href === path) ?? NAV[0];
+  const current = NAV.find((n) => n.href === path) ?? (path === "/app/order" ? { label: "Settlement evidence" } : NAV[0]);
 
   useEffect(() => setNavOpen(false), [path]);
   useEffect(() => {

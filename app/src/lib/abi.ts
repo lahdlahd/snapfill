@@ -1,6 +1,6 @@
 // Minimal ABIs for the SNAPFILL contracts (must match src/*.sol).
 
-const orderComponents = [
+export const orderComponents = [
   { name: "originChainId", type: "uint256" },
   { name: "originSettler", type: "address" },
   { name: "user", type: "address" },
@@ -231,6 +231,24 @@ export const erc20Abi = [
     inputs: [
       { name: "to", type: "address" },
       { name: "amount", type: "uint256" },
+    ],
+    outputs: [],
+  },
+] as const;
+
+/** OriginSettler.settle, to decode the callback transaction Reactive delivered on Base. */
+export const settleAbi = [
+  {
+    type: "function",
+    name: "settle",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "reactive_", type: "address" },
+      { name: "orderId", type: "bytes32" },
+      { name: "solver", type: "address" },
+      { name: "fillChainId", type: "uint256" },
+      { name: "fillTxHash", type: "uint256" },
+      { name: "fillBlockNumber", type: "uint256" },
     ],
     outputs: [],
   },

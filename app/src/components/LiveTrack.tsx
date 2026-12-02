@@ -103,6 +103,13 @@ export function LiveTrack({ compact = false }: { compact?: boolean }) {
           </Link>
         </p>
       )}
+      {track.finished && (lc.outcome === "settled" || lc.outcome === "refunded") && (
+        <p style={{ marginTop: 16 }}>
+          <Link href={`/app/order?id=${f.orderId}`} className="btn small">
+            Check the on-chain evidence
+          </Link>
+        </p>
+      )}
       <p className="track-foot">
         Times are measured in this browser from your order&rsquo;s confirmation on Base. The fill time uses Unichain&rsquo;s
         preconfirmations, about 200&nbsp;ms after the fill is included. A stage shows as done only once its event is on-chain.

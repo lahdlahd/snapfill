@@ -262,6 +262,19 @@ on-chain. Live orders lists every order from the last hour, read straight from t
 Activity refunds unfilled orders and looks up any order by its ID or opening transaction. Performance
 charts the benchmark from the raw run data.
 
+**Settlement evidence** (`/app/order?id=…`) reads one order from all three chains and checks each hop
+against the one before it: the order ID is recomputed from the order's terms; Reactive's `OrderSeen` on
+Lasna names the Base transaction that opened the order; the fill on Unichain matches the terms;
+`SettlementRequested` names that fill and its repayment address; the repayment on Base went through
+Reactive's callback proxy carrying `SnapfillReactive`'s address, the only sender `OriginSettler` accepts;
+and `Settled` names the same fill, solver and amount.
+
+**Solvers** profiles every address that has filled an order: fills, settlement success rate, fill →
+repaid and order → fill times, capital fronted, recovered and still locked, and capital turnover
+(volume ÷ the most capital out at once). History since deployment comes from Blockscout's public index of
+Base Sepolia and Unichain Sepolia, decoded in the browser with SNAPFILL's own ABI; the last hour is read
+directly from the chains. With one solver so far, the page is a profile, not a ranking.
+
 ```bash
 cd app && npm install
 npm run dev      # http://localhost:3000
@@ -301,6 +314,15 @@ cast send --rpc-url $LASNA_RPC --private-key $PRIVATE_KEY $REACTIVE "retrySettle
 
 The reactive contract's page on https://lasna.reactscan.net shows whether it is active and lists its
 reactive transactions.
+
+## Future work
+
+- **Solver selection.** Let a user name a preferred solver for a short exclusive window, using the
+  reputation data the Solvers page already computes. This needs new order fields in `OriginSettler`, so it
+  waits for a redeploy.
+- **Solver competition.** Today competition is first-valid-fill-wins: anyone can fill, and the
+  destination settler rejects a second fill. Quotes or auctions before the fill (RFQ) are a different
+  protocol and were left out on purpose rather than added in the last days of the event.
 
 ## Honest limits
 

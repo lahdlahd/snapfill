@@ -24,15 +24,16 @@ async function findLogs<N extends "Open" | "Settled" | "Refunded">(name: N, orde
   const event = originSettlerAbi.find((x) => x.type === "event" && x.name === name)!;
   // Search outward from the estimate: the estimate's span first, then the spans after and before it.
   const order = [0, 1, -1, 2, -2, 3].slice(0, spans);
+  const head = await clients.base.getBlockNumber();
   for (const k of order) {
     const from = around + BigInt(k) * SPAN - SPAN / 2n;
-    if (from + SPAN < 0n) continue;
+    if (from + SPAN < 0n || from > head) continue;
     const logs = await clients.base.getLogs({
       address: addr.originSettler,
       event: event as never,
       args: { orderId } as never,
       fromBlock: from < 0n ? 0n : from,
-      toBlock: from + SPAN,
+      toBlock: from + SPAN > head ? head : from + SPAN,
     });
     if (logs.length) return logs[0] as unknown as { transactionHash: Hash; blockNumber: bigint; args: Record<string, unknown> };
   }

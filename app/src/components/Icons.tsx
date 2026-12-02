@@ -77,6 +77,13 @@ export const IconRoute = (p: P) => (
     <path d="M6 10h2M12 10h2" />
   </S>
 );
+export const IconSolvers = (p: P) => (
+  <S {...p}>
+    <circle cx="7" cy="7" r="2.5" />
+    <circle cx="14" cy="8" r="2" />
+    <path d="M2.5 16c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4M12 12.2c.6-.2 1.3-.3 2-.2 1.9.2 3 1.6 3.5 4" />
+  </S>
+);
 export const IconChart = (p: P) => (
   <S {...p}>
     <path d="M3.5 16.5h13M6 13.5V9M10 13.5V5M14 13.5v-6" />
