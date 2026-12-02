@@ -54,18 +54,38 @@ export function ChainHealth() {
   );
 }
 
+/**
+ * Whether a solver is filling, judged only from orders that could have been filled: an order open for
+ * more than 2 minutes with no fill is evidence of an idle solver; no orders at all is not.
+ */
+export function solverVerdict(d: ReturnType<typeof useChainData>, nowS: number) {
+  const waiting = d.orders.filter((o) => !o.filled && !o.refunded && o.opened.ts !== undefined && nowS - o.opened.ts > 120 && nowS < o.fillDeadline);
+  const lastFillAge = d.lastFillTs !== undefined ? Math.max(0, nowS - d.lastFillTs) : undefined;
+  return { waiting: waiting.length, lastFillAge, idle: waiting.length > 0 };
+}
+
 export function SolverStatus() {
   const d = useChainData();
   const now = useNow(5000);
-  if (!d.loaded.unichain) return <span className="muted">Checking for recent fills…</span>;
+  if (!d.loaded.unichain || !d.loaded.base) return <span className="muted">Checking for recent fills…</span>;
   if (d.health.unichain.state !== "ok" && d.lastFillTs === undefined)
     return <span className="muted">Can&rsquo;t tell whether a solver is active until Unichain Sepolia answers.</span>;
-  if (d.lastFillTs === undefined) return <span>No fills in the last hour. The demo solver looks offline, so new orders may wait until their deadline.</span>;
-  const age = Math.max(0, Math.round(now / 1000 - d.lastFillTs));
-  const text = age < 90 ? `${age} s ago` : age < 3600 ? `${Math.round(age / 60)} min ago` : "over an hour ago";
+  const v = solverVerdict(d, Math.floor(now / 1000));
+  const age = v.lastFillAge;
+  const text = age === undefined ? undefined : age < 90 ? `${age} s ago` : age < 3600 ? `${Math.round(age / 60)} min ago` : "over an hour ago";
+  if (v.idle)
+    return (
+      <span>
+        <strong>
+          {v.waiting} open order{v.waiting > 1 ? "s have" : " has"} waited over 2 minutes for a fill.
+        </strong>{" "}
+        The demo solver may be offline; unfilled orders are refunded after their deadline.
+      </span>
+    );
+  if (text === undefined) return <span>No orders in the last hour, so no fills yet. Open one to see a solver pick it up.</span>;
   return (
     <span>
-      Last fill by a solver: <strong>{text}</strong>.{age > 900 && " The demo solver may be offline."}
+      Last fill by a solver: <strong>{text}</strong>.
     </span>
   );
 }

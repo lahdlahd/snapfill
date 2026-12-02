@@ -9,6 +9,7 @@ import { addr, baseSepolia, clients, errText, sfusd, walletErr } from "@/lib/con
 import { rememberOrder } from "@/lib/lookup";
 import { startBlocks } from "@/lib/useOrderTrack";
 import { useTrack } from "./AppState";
+import { solverVerdict } from "./ChainHealth";
 import { IconAlert, IconCheck, IconInfo } from "./Icons";
 
 const FEE_BPS = 10n; // the demo solver keeps 0.1%
@@ -71,8 +72,8 @@ export function OrderForm() {
   const noGas = !!bal && bal.eth === 0n;
 
   // Is anyone filling orders? Only a warning: a solver could start at any time.
-  const nowS = Math.floor(Date.now() / 1000);
-  const solverQuiet = data.loaded.unichain && data.health.unichain.state === "ok" && (data.lastFillTs === undefined || nowS - data.lastFillTs > 900);
+  // Only warn when an order has actually gone unfilled; no orders at all says nothing about the solver.
+  const solverQuiet = data.loaded.unichain && data.loaded.base && solverVerdict(data, Math.floor(Date.now() / 1000)).idle;
 
   async function send(label: string, fn: () => Promise<Hash>, after?: (hash: Hash) => Promise<void>) {
     setError(undefined);
@@ -209,8 +210,9 @@ export function OrderForm() {
             <div className="notice warn" style={{ marginBottom: 16 }}>
               <IconAlert />
               <span>
-                <strong>No solver has filled an order in the last 15 minutes.</strong> The demo solver may be offline, so your order may
-                not be filled. If it isn&rsquo;t, you can refund it from <Link href="/app/activity">Activity</Link> after the deadline.
+                <strong>An open order has waited over 2 minutes without a fill.</strong> The demo solver may be offline, so your order may
+                not be filled either. If it isn&rsquo;t, Reactive refunds it automatically after the deadline, or refund it from{" "}
+                <Link href="/app/activity">Activity</Link>.
               </span>
             </div>
           )}
