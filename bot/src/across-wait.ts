@@ -55,7 +55,7 @@ const rpcs: Record<number, string[]> = {
 const NAMES: Record<number, string> = { 1: "Ethereum", 8453: "Base", 130: "Unichain", 10: "Optimism", 42161: "Arbitrum" };
 const client: Record<number, PublicClient> = {};
 for (const [id, urls] of Object.entries(rpcs))
-  client[Number(id)] = createPublicClient({ transport: fallback(urls.map((u) => http(u, { retryCount: 4, retryDelay: 800, timeout: 30_000 })), { rank: false }) }) as PublicClient;
+  client[Number(id)] = createPublicClient({ transport: fallback(urls.map((u) => http(u, { retryCount: 1, retryDelay: 500, timeout: 20_000 })), { rank: false }) }) as PublicClient;
 
 const FilledRelay = parseAbiItem(
   "event FilledRelay(bytes32 inputToken, bytes32 outputToken, uint256 inputAmount, uint256 outputAmount, uint256 repaymentChainId, uint256 indexed originChainId, uint256 indexed depositId, uint32 fillDeadline, uint32 exclusivityDeadline, bytes32 exclusiveRelayer, bytes32 indexed relayer, bytes32 depositor, bytes32 recipient, bytes32 messageHash, (bytes32 updatedRecipient, bytes32 updatedMessageHash, uint256 updatedOutputAmount, uint8 fillType) relayExecutionInfo)",
@@ -97,20 +97,26 @@ async function blockAt(chain: number, ts: number) {
 }
 
 /** getLogs over a long range in chunks that shrink when an RPC refuses and grow when it copes. */
-async function logsIn<T>(chain: number, from: bigint, to: bigint, get: (a: bigint, b: bigint) => Promise<T[]>, start = 20_000n) {
+async function logsIn<T>(chain: number, from: bigint, to: bigint, get: (a: bigint, b: bigint) => Promise<T[]>, start = 5_000n) {
   const out: T[] = [];
   let step = start,
-    a = from;
+    a = from,
+    lastShown = 0;
   while (a <= to) {
     const b = a + step - 1n > to ? to : a + step - 1n;
     try {
       out.push(...(await get(a, b)));
       a = b + 1n;
-      if (step < 200_000n) step = (step * 3n) / 2n;
+      if (step < 50_000n) step = (step * 3n) / 2n;
     } catch (e) {
       if (step <= 200n) throw e;
       step /= 2n;
       await sleep(300);
+    }
+    const pct = Math.floor((Number(a - from) / Math.max(1, Number(to - from))) * 100);
+    if (pct >= lastShown + 10 || a > to) {
+      log(`  ${NAMES[chain]}: ${Math.min(100, pct)}% (${out.length} logs, step ${step} blocks)`);
+      lastShown = pct;
     }
   }
   return out;
