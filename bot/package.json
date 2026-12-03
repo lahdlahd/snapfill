@@ -13,7 +13,8 @@
     "bench": "tsx src/bench.ts",
     "typecheck": "tsc --noEmit",
     "report": "tsx src/report.ts",
-    "keygen": "tsx src/keygen.ts"
+    "keygen": "tsx src/keygen.ts",
+    "across-wait": "tsx src/across-wait.ts"
   },
   "dependencies": {
     "dotenv": "17.2.3",
