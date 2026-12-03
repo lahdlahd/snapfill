@@ -9,7 +9,7 @@
 //
 // Run: npm run across-wait -- --days 3
 // Optional RPC overrides: ETH_RPC, BASE_RPC, UNICHAIN_RPC, OPTIMISM_RPC, ARBITRUM_RPC
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -46,9 +46,9 @@ const SPOKE: Record<number, Address> = {
 };
 
 const rpcs: Record<number, string[]> = {
-  1: [process.env.ETH_RPC, "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"].filter(Boolean) as string[],
-  8453: [process.env.BASE_RPC, "https://base-rpc.publicnode.com", "https://mainnet.base.org"].filter(Boolean) as string[],
-  130: [process.env.UNICHAIN_RPC, "https://unichain-rpc.publicnode.com", "https://mainnet.unichain.org"].filter(Boolean) as string[],
+  1: [process.env.ETH_RPC, "https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://1rpc.io/eth", "https://eth.drpc.org"].filter(Boolean) as string[],
+  8453: [process.env.BASE_RPC, "https://base-rpc.publicnode.com", "https://mainnet.base.org", "https://base.llamarpc.com", "https://1rpc.io/base"].filter(Boolean) as string[],
+  130: [process.env.UNICHAIN_RPC, "https://mainnet.unichain.org", "https://unichain-rpc.publicnode.com"].filter(Boolean) as string[],
   10: [process.env.OPTIMISM_RPC, "https://optimism-rpc.publicnode.com", "https://mainnet.optimism.io"].filter(Boolean) as string[],
   42161: [process.env.ARBITRUM_RPC, "https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc"].filter(Boolean) as string[],
 };
@@ -109,7 +109,7 @@ async function logsIn<T>(chain: number, from: bigint, to: bigint, get: (a: bigin
       a = b + 1n;
       if (step < 50_000n) step = (step * 3n) / 2n;
     } catch (e) {
-      if (step <= 200n) throw e;
+      if (step <= 50n) throw e;
       step /= 2n;
       await sleep(300);
     }
@@ -150,11 +150,48 @@ async function main() {
   // 1. Relayer fills on Unichain of Base deposits
   const [uFrom, uTo] = [await blockAt(UNI_ID, winStart), await blockAt(UNI_ID, winEnd)];
   log(`Unichain blocks ${uFrom}..${uTo}: reading FilledRelay for origin Base`);
-  let fills = await logsIn(UNI_ID, uFrom, uTo, (a, b) =>
-    cl(UNI_ID).getLogs({ address: SPOKE[UNI_ID]!, event: FilledRelay, args: { originChainId: BigInt(BASE_ID) }, fromBlock: a, toBlock: b }),
-  );
-  const total = fills.length;
-  fills = fills.filter((f) => Number(f.args.relayExecutionInfo!.fillType) !== 2); // slow fills are paid by the protocol, not a relayer
+  // Reading Unichain fills is the slow part (public RPCs serve ~1,000 blocks a call), so they are cached and a
+  // re-run only reads the blocks it has not seen.
+  type Fill = { blockNumber: bigint; transactionHash: Hex; relayer: Hex; repaymentChainId: number; fillType: number };
+  const cacheFile = resolve(dirname(fileURLToPath(import.meta.url)), "../../deployments/across-wait/cache-unichain-fills.json");
+  let cache: { from: string; to: string; fills: { b: string; tx: Hex; r: Hex; c: number; t: number }[] } | undefined;
+  try {
+    cache = JSON.parse(readFileSync(cacheFile, "utf8"));
+  } catch {}
+  const read = async (a: bigint, b: bigint): Promise<Fill[]> =>
+    a > b
+      ? []
+      : (
+          await logsIn(UNI_ID, a, b, (x, y) =>
+            cl(UNI_ID).getLogs({ address: SPOKE[UNI_ID]!, event: FilledRelay, args: { originChainId: BigInt(BASE_ID) }, fromBlock: x, toBlock: y }),
+          )
+        ).map((f) => ({
+          blockNumber: f.blockNumber!,
+          transactionHash: f.transactionHash!,
+          relayer: f.args.relayer as Hex,
+          repaymentChainId: Number(f.args.repaymentChainId),
+          fillType: Number(f.args.relayExecutionInfo!.fillType),
+        }));
+  let all: Fill[];
+  if (cache && BigInt(cache.from) <= uTo && BigInt(cache.to) >= uFrom) {
+    const [cf, ct] = [BigInt(cache.from), BigInt(cache.to)];
+    log(`reusing cached fills for Unichain blocks ${cf}..${ct}`);
+    const cached: Fill[] = cache.fills.map((x) => ({ blockNumber: BigInt(x.b), transactionHash: x.tx, relayer: x.r, repaymentChainId: x.c, fillType: x.t }));
+    const before = uFrom < cf ? await read(uFrom, cf - 1n) : [];
+    const after = uTo > ct ? await read(ct + 1n, uTo) : [];
+    all = [...before, ...cached, ...after];
+    const lo = uFrom < cf ? uFrom : cf,
+      hi = uTo > ct ? uTo : ct;
+    cache = { from: String(lo), to: String(hi), fills: all.map((f) => ({ b: String(f.blockNumber), tx: f.transactionHash, r: f.relayer, c: f.repaymentChainId, t: f.fillType })) };
+    all = all.filter((f) => f.blockNumber >= uFrom && f.blockNumber <= uTo);
+  } else {
+    all = await read(uFrom, uTo);
+    cache = { from: String(uFrom), to: String(uTo), fills: all.map((f) => ({ b: String(f.blockNumber), tx: f.transactionHash, r: f.relayer, c: f.repaymentChainId, t: f.fillType })) };
+  }
+  mkdirSync(dirname(cacheFile), { recursive: true });
+  writeFileSync(cacheFile, JSON.stringify(cache));
+  const total = all.length;
+  let fills = all.filter((f) => f.fillType !== 2); // slow fills are paid by the protocol, not a relayer
   if (fills.length > MAX_FILLS) {
     const k = fills.length / MAX_FILLS;
     fills = Array.from({ length: MAX_FILLS }, (_, i) => fills[Math.floor(i * k)]!);
@@ -179,7 +216,7 @@ async function main() {
   log(`${props.length} bundle proposals`);
 
   // 3. On each repayment chain: which proposals were relayed (rootBundleId) and when each relayer was paid
-  const repayChains = [...new Set(fills.map((f) => Number(f.args.repaymentChainId)).concat([BASE_ID]))].filter((c) => SPOKE[c]);
+  const repayChains = [...new Set(fills.map((f) => f.repaymentChainId).concat([BASE_ID]))].filter((c) => SPOKE[c]);
   const relayed: Record<number, Map<Hex, number>> = {};
   const refunds: Record<number, { id: number; addrs: string[]; block: bigint; tx: Hex; deferred: boolean }[]> = {};
   for (const c of repayChains) {
@@ -204,9 +241,9 @@ async function main() {
   const rows: Record<string, unknown>[] = [];
   let unmatched = 0;
   for (const f of fills) {
-    const relayer = getAddress(`0x${(f.args.relayer as Hex).slice(26)}`).toLowerCase();
+    const relayer = getAddress(`0x${f.relayer.slice(26)}`).toLowerCase();
     const fillTs = await blockTs(UNI_ID, f.blockNumber!);
-    const asked = Number(f.args.repaymentChainId);
+    const asked = f.repaymentChainId;
     let hit: { c: number; p: (typeof props)[number]; r: NonNullable<(typeof refunds)[number]>[number] } | undefined;
     for (const c of [asked, BASE_ID].filter((x, i, a) => SPOKE[x] && a.indexOf(x) === i)) {
       // the first relayed bundle whose Unichain range reaches this fill's block
