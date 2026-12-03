@@ -57,6 +57,21 @@ solver).
 flight at once. **50 of 50 settled.** Fill confirmed → solver repaid: median 2.5 s, p90 3.0 s, slowest 3.5 s. Whole
 loop: median 4.9 s, p90 6.9 s. By block timestamp, every repayment on Base landed within 2 s of its fill on Unichain.
 
+## Time saved for solvers
+
+The wait to be repaid decides how much capital a solver needs just to keep filling: capital tied up =
+fill volume per hour × time waiting.
+
+| | Wait for repayment | Capital tied up at $1M of fills per hour |
+|---|---|---|
+| Across today (largest intent bridge) | about 1.5 hours: relayer capital is locked "until bundle settlement (~1.5 hours)", per [Across's docs](https://docs.across.to/reference/actors-in-the-system); fills are bundled and the bundle passes an optimistic challenge window | about $1,500,000 |
+| SNAPFILL on testnet | at most 2 s: in 90 of 90 benchmark orders, the repayment block on Base Sepolia was at most 2 s after the fill block on Unichain Sepolia | about $560 |
+
+That is about 2,700 times sooner, and roughly $1.5M freed per $1M of hourly volume. The
+[landing page](https://snapfill-five.vercel.app/#time-saved) has a calculator for your own volume and wait.
+The comparison is not like for like: Across's wait buys protection from a dispute window on mainnet, while
+SNAPFILL relies on Reactive Network verifying the events and settles before Unichain finality, on testnet.
+
 ## Check it yourself
 
 Every claim above can be checked on-chain without trusting this repository:

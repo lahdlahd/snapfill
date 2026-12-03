@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { CapitalSaved } from "@/components/CapitalSaved";
 import { Mark } from "@/components/Icons";
 import { Route } from "@/components/Route";
 import { BENCH, onchain, stats } from "@/lib/benchmark";
+import { ACROSS } from "@/lib/baseline";
 import { REPO_URL } from "@/lib/config";
 
 export default function Landing() {
@@ -16,6 +18,7 @@ export default function Landing() {
           SNAPFILL
         </Link>
         <nav aria-label="Site">
+          <a href="#time-saved">Time saved</a>
           <a href="#how">How it works</a>
           <Link href="/app/performance">Performance</Link>
           <a href={REPO_URL} target="_blank" rel="noreferrer">
@@ -73,9 +76,14 @@ export default function Landing() {
             </div>
             <div className="wait-compare" role="group" aria-label="Time a solver's capital is locked">
               <div className="wait-row">
-                <div className="k">Typical intent bridges</div>
-                <div className="v">Minutes to hours</div>
-                <div className="note">Repayments batched, or held behind a dispute window</div>
+                <div className="k">Across, the largest intent bridge, today</div>
+                <div className="v">About {ACROSS.lockupMinutes / 60} hours</div>
+                <div className="note">
+                  Relayer capital is locked until fills are bundled and pass a challenge window.{" "}
+                  <a href={ACROSS.source} target="_blank" rel="noreferrer">
+                    Across docs
+                  </a>
+                </div>
               </div>
               <div className="wait-row is-us">
                 <div className="k">SNAPFILL on testnet, fill block to repayment block</div>
@@ -87,6 +95,18 @@ export default function Landing() {
               </div>
             </div>
           </div>
+        </section>
+
+        <section className="band" id="time-saved" aria-labelledby="saved-h">
+          <h2 id="saved-h">Time saved for solvers</h2>
+          <p className="lede">
+            A solver&rsquo;s capital is tied up for as long as it waits to be repaid, so the wait sets how much money it needs just to
+            keep filling. Put in your own volume and see what Reactive settlement frees up.
+          </p>
+          <CapitalSaved
+            snapfillWaitS={oc.max}
+            evidence={`in ${oc.n} of ${oc.n} benchmark orders the repayment block on Base Sepolia was at most ${oc.max} s after the fill block on Unichain Sepolia.`}
+          />
         </section>
 
         <section className="band" id="how" aria-labelledby="how-h">
@@ -154,10 +174,10 @@ export default function Landing() {
             <div className="start-card">
               <h3>Run a solver</h3>
               <ol>
-                <li>Clone the repository and fund a key on Unichain Sepolia.</li>
-                <li>Start the solver bot. It fills new orders and is repaid by Reactive.</li>
+                <li>Clone the repository and make a fresh solver key.</li>
+                <li>Send it a little Unichain Sepolia ETH. It mints its own test sfUSD, fills new orders and is repaid by Reactive.</li>
               </ol>
-              <code className="code">{`cd bot && npm install\nnpm run solver`}</code>
+              <code className="code">{`cd bot && npm install\nnpm run keygen\nnpm run solver`}</code>
               <a href={REPO_URL} className="btn" target="_blank" rel="noreferrer">
                 Read the setup guide
               </a>

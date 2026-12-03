@@ -1686,3 +1686,134 @@ tr.detail-row td {
   color: var(--text-2);
   vertical-align: 1px;
 }
+
+/* time saved for solvers */
+.capital {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 40px;
+  margin-top: 40px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .capital {
+    grid-template-columns: 1fr;
+  }
+}
+.capital .field > label {
+  font-size: 14px;
+  font-weight: 560;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.chip {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.chip:hover {
+  color: var(--text);
+}
+.chip.on {
+  border-color: var(--primary);
+  color: var(--text);
+  background: rgba(16, 185, 129, 0.1);
+}
+.chip:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.capital-out {
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 24px;
+}
+.cap-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 16px;
+  align-items: center;
+  margin-bottom: 18px;
+}
+.cap-k {
+  grid-column: 1 / -1;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.cap-bar {
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.cap-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--line-2);
+  transition: width 0.3s ease;
+}
+.cap-row.is-us .cap-bar span {
+  background: var(--primary);
+}
+.cap-v {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 10ch;
+  text-align: right;
+}
+.cap-sum {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin-top: 4px;
+}
+.cap-big {
+  font-size: 40px;
+  font-variation-settings: "wdth" 72;
+  font-weight: 650;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.cap-note {
+  font-size: 14px;
+  color: var(--text-2);
+}
+.cap-fine {
+  font-size: 13px;
+  color: var(--text-2);
+  margin-top: 18px;
+  line-height: 1.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cap-bar span {
+    transition: none;
+  }
+}
+.capital > *,
+.capital .field,
+.capital .input-wrap {
+  min-width: 0;
+}
+.capital .input-wrap input {
+  width: 100%;
+}
+@media (max-width: 560px) {
+  .cap-big {
+    font-size: 30px;
+  }
+  .capital-out {
+    padding: 18px;
+  }
+}
