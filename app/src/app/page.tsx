@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { Mark } from "@/components/Icons";
 import { Route } from "@/components/Route";
-import { BENCH, stats } from "@/lib/benchmark";
+import { BENCH, onchain, stats } from "@/lib/benchmark";
 import { REPO_URL } from "@/lib/config";
 
 export default function Landing() {
   const key = stats(BENCH.runs, "fillToRepaid");
   const n = BENCH.runs.length;
+  const oc = onchain();
   return (
     <div className="site">
       <header className="site-nav">
@@ -48,7 +49,10 @@ export default function Landing() {
               From a solver&rsquo;s fill to its repayment
             </h2>
             <span>
-              <strong>{key.median.toFixed(1)} s median</strong> across {n} testnet orders, {n} of {n} repaid
+              <strong>
+                Repaid within {oc.max} s of the fill in {oc.n} of {oc.n} testnet orders
+              </strong>{" "}
+              by block timestamp ({oc.within1} within 1 s). {key.median.toFixed(1)} s median by wall clock.
             </span>
           </div>
           <Route />
@@ -74,10 +78,11 @@ export default function Landing() {
                 <div className="note">Repayments batched, or held behind a dispute window</div>
               </div>
               <div className="wait-row is-us">
-                <div className="k">SNAPFILL on testnet, fill to repaid</div>
-                <div className="v figure">{key.median.toFixed(2)} s</div>
+                <div className="k">SNAPFILL on testnet, fill block to repayment block</div>
+                <div className="v figure">&le; {oc.max} s</div>
                 <div className="note">
-                  Median of {n} orders. Slowest {key.max.toFixed(2)} s. <Link href="/app/performance">See every run</Link>
+                  {oc.n} of {oc.n} orders by block timestamp, {oc.within1} within 1 s. By wall clock, {key.median.toFixed(2)} s median.{" "}
+                  <Link href="/app/performance">See every run</Link>
                 </div>
               </div>
             </div>

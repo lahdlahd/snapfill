@@ -1676,3 +1676,13 @@ tr.detail-row td {
 .legend-states .stage-dot {
   flex: none;
 }
+
+.demo-tag {
+  margin-left: 8px;
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #2c4034);
+  color: var(--text-2);
+  vertical-align: 1px;
+}

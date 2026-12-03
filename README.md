@@ -30,7 +30,13 @@ the demo solver. Settlement, the part SNAPFILL replaces, has no relayer, keeper 
 
 ## Measured on testnet
 
-20 real orders, one at a time, on 30 Nov 2026 ([full report with every transaction](docs/benchmarks/2026-11-30-20-orders-fast-solver.md)).
+**On-chain, the solver is repaid within 2 seconds of its fill: in all 90 benchmark orders, the repayment block on
+Base Sepolia is at most 2 s after the fill block on Unichain Sepolia (77 within 1 s, median 1 s), by block
+timestamp.** That gap is everything SNAPFILL adds: Reactive seeing the fill on Unichain, checking it on Lasna and
+delivering the callback on Base. It is read from the chains, with no polling or wall clock involved; block
+timestamps are whole seconds. Check any order with its transaction links in the reports below.
+
+Wall clock, one order at a time: 20 real orders, one at a time, on 30 Nov 2026 ([full report with every transaction](docs/benchmarks/2026-11-30-20-orders-fast-solver.md)).
 **20 of 20 settled.**
 
 | Leg | Median | p90 | Min | Max |
@@ -41,9 +47,7 @@ the demo solver. Settlement, the part SNAPFILL replaces, has no relayer, keeper 
 | Order confirmed on Base → filled on Unichain (our solver bot) | 0.55 s | 0.72 s | 0.49 s | 1.2 s |
 | **Order sent → solver repaid (whole loop)** | **3.3 s** | **3.8 s** | 2.2 s | 4.5 s |
 
-On-chain cross-check: in every run the settlement block on Base is at most 1 s after the fill block on
-Unichain, by block timestamp. Times are wall clock on one machine, with events found by polling every
-200 ms, so they are upper bounds.
+Times are wall clock on one machine, with events found by polling every 200 ms, so they are upper bounds.
 
 An [earlier run of 20 orders](docs/benchmarks/2026-11-30-20-orders.md) with a slower first version of the
 solver also settled 20 of 20 (fill → repaid median 2.1 s; whole loop median 11.1 s, almost all of it the
@@ -82,6 +86,23 @@ Every claim above can be checked on-chain without trusting this repository:
    An order filled the same day was dropped from refund tracking the moment its fill arrived.
 7. **The rules hold.** `forge test` runs 42 tests on Reactive's own Omni test harness: 22 for settlement
    (fills that must not pay, duplicates, out-of-order events, refunds) and 20 for automatic refunds.
+
+## Run your own solver
+
+Anyone can fill SNAPFILL orders and be repaid by Reactive; nothing needs our permission. With Node 20 or later:
+
+```bash
+git clone https://github.com/lahdlahd/snapfill.git && cd snapfill/bot && npm install
+npm run keygen   # makes a fresh solver key in snapfill/.env (git-ignored, never printed) and shows its address
+npm run solver   # waits for gas, mints its own test sfUSD on Unichain Sepolia, then fills new orders
+```
+
+Send a little Unichain Sepolia ETH to the address `keygen` shows; the solver starts as soon as it arrives.
+Then open an order in the [live app](https://snapfill-five.vercel.app/app/create). Fills are first come,
+first served: the hosted demo solver fills too, so yours wins the orders it reaches first. A lost race is
+logged as "already filled by another solver" and costs only the gas of the reverted fill. Every order your
+solver wins is repaid to it on Base Sepolia by Reactive's callback, and it appears on the
+[Solvers page](https://snapfill-five.vercel.app/app/solvers) with its own record.
 
 ## Live deployment
 
@@ -232,6 +253,11 @@ To keep a solver online for anyone using the live demo, host `bot/` on any alway
 It needs only one setting, `SOLVER_PRIVATE_KEY` (a key funded with Unichain Sepolia ETH); every other
 setting defaults to the live deployment. On Railway: root directory `bot`, start command `npm start`.
 It logs a status line every 10 minutes and backs off when an RPC rate-limits it.
+
+Optional demo traffic: with `DEMO_ORDER_MINUTES=45` (never less than 10), the hosted solver also opens one
+1 sfUSD order every 45 minutes from the same key, so anyone visiting the app finds a recent settlement to
+inspect. These are real orders, settled by Reactive like any other; the app tags orders from the SNAPFILL
+team's address as "demo". The key then also needs a little Base Sepolia ETH, and it mints its own test sfUSD.
 
 With `--burst`, orders are sent in consecutive transactions without waiting, the solver fills them all,
 and Reactive settles them independently. One watcher follows every order in flight, so the RPC load is

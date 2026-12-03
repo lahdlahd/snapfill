@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { useConnection, useSwitchChain, useWriteContract } from "wagmi";
 import { originSettlerAbi } from "@/lib/abi";
 import type { OrderRow } from "@/lib/chainStore";
-import { addr, AUTO_REFUND_SINCE, baseSepolia, clients, sfusd, short, txUrl, walletErr } from "@/lib/config";
+import { addr, AUTO_REFUND_SINCE, baseSepolia, clients, isDemo, sfusd, short, txUrl, walletErr } from "@/lib/config";
 import { lifecycle, type Outcome } from "@/lib/lifecycle";
 
 import { OutcomeBadge, Pips, Stages, useNow } from "./Lifecycle";
@@ -156,6 +156,11 @@ export function OrdersTable({ orders, grace, me, actions = false, empty }: { ord
                       <button className="link-btn hash" aria-expanded={expanded} onClick={(e) => (e.stopPropagation(), setOpenId(expanded ? undefined : o.orderId))}>
                         {short(o.orderId)}
                       </button>
+                      {isDemo(o.user) && (
+                        <span className="demo-tag" title="Opened by the SNAPFILL team's scheduled demo traffic. A real order, settled on-chain like any other.">
+                          demo
+                        </span>
+                      )}
                     </td>
                     <td className="num">{sfusd(o.inputAmount)}</td>
                     <td>

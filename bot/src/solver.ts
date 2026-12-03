@@ -8,6 +8,7 @@ import { destinationSettlerAbi, erc20Abi, originSettlerAbi } from "./abi.js";
 import { addr, base, explorers, num, pub, solverAccount, solverRepayTo, unichain, wallet } from "./config.js";
 import { FeeCache, LocalNonce } from "./fees.js";
 import { log, sendWithRetry, short, sleep, waitReceipt } from "./util.js";
+import { runDemoOrders } from "./demo.js";
 
 /** Gas limit for fill(): it uses about 110k; a fixed limit skips eth_estimateGas on every fill. */
 const FILL_GAS = BigInt(num("SOLVER_FILL_GAS", 250_000));
@@ -218,9 +219,33 @@ export async function runSolver(opts: SolverOptions = {}) {
     } catch (e) {
       // A send that never reached the chain would leave a gap in the local nonce sequence.
       await nonce.sync().catch(() => {});
+      // Fills are first-come: if another solver got there first, say so instead of reporting an error.
+      const winner = await pub.unichain
+        .readContract({ address: addr.destSettler, abi: destinationSettlerAbi, functionName: "filledBy", args: [orderId] })
+        .catch(() => undefined);
+      if (winner && winner !== "0x0000000000000000000000000000000000000000" && winner.toLowerCase() !== solverAccount.address.toLowerCase()) {
+        log("skip", `${short(orderId)} already filled by another solver (${short(winner)}); first valid fill wins`);
+        opts.onSkip?.(orderId, "filled by another solver");
+        return;
+      }
       log("error", `${short(orderId)} fill failed: ${String((e as Error).message).split("\n")[0]}`);
       opts.onSkip?.(orderId, "fill failed");
     }
+  }
+}
+
+/** A new solver has no gas yet: say what to do and wait, instead of failing on the first transaction. */
+async function waitForGas(signal: AbortSignal) {
+  const me = solverAccount.address;
+  let told = false;
+  while (!signal.aborted) {
+    const eth = await pub.unichain.getBalance({ address: me }).catch(() => undefined);
+    if (eth !== undefined && eth > 0n) return;
+    if (!told && eth !== undefined) {
+      log("setup", `solver ${me} has no Unichain Sepolia ETH yet. Send a little from a faucet; the solver starts as soon as it arrives.`);
+      told = true;
+    }
+    await sleep(10_000);
   }
 }
 
@@ -233,7 +258,12 @@ if (process.argv[1]?.endsWith("solver.ts")) {
       ac.abort();
     });
   }
-  runSolver({ signal: ac.signal }).catch((e) => {
+  (async () => {
+    await waitForGas(ac.signal);
+    if (ac.signal.aborted) return;
+    runDemoOrders(num("DEMO_ORDER_MINUTES", 0), ac.signal).catch((e) => log("demo", `stopped: ${String(e)}`));
+    await runSolver({ signal: ac.signal });
+  })().catch((e) => {
     console.error(e);
     process.exit(1);
   });

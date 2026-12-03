@@ -36,6 +36,8 @@ for name, path in SETS.items():
             "requestToRepaid": d(g("reactSeenAt"), g("settleSeenAt")),
             "openToFill": None if name in NO_OPEN_TO_FILL else d(g("openConfirmedAt"), g("fillConfirmedAt")),
             "whole": d(g("openSentAt"), g("settleSeenAt")),
+            # Whole seconds between the fill block on Unichain and the repayment block on Base (block timestamps).
+            "blockGap": d(g("fillBlockTs"), g("settleBlockTs")),
             "openTx": r["openTx"],
             "fillTx": r["fillTx"],
             "reactTx": g("reactTx"),

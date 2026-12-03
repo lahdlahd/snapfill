@@ -291,7 +291,7 @@ export default function Solvers() {
           <span>
             One solver has filled orders so far: {KNOWN_SOLVERS[stats[0].solver.toLowerCase()] ?? short(stats[0].solver)}. This is a profile of
             its record, not a ranking. Anyone can fill orders;{" "}
-            <a href={`${REPO_URL}#4-solver-bot-and-latency-benchmark`} target="_blank" rel="noreferrer">
+            <a href={`${REPO_URL}#run-your-own-solver`} target="_blank" rel="noreferrer">
               run your own solver
             </a>{" "}
             and it will appear here.

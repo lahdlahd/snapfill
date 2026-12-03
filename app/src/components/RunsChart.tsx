@@ -65,9 +65,21 @@ export function RunsChart({ runs, median }: { runs: Run[]; median: number }) {
         })}
         <g className="ref" pointerEvents="none">
           <line x1={pad.l} x2={W - pad.r} y1={y(median)} y2={y(median)} />
-          <text x={W - pad.r} y={y(median) - 6} textAnchor="end">
-            median {median.toFixed(2)} s
-          </text>
+          {/* the label sits on a small panel-coloured plate so it stays readable where it crosses a bar */}
+          {(() => {
+            const label = `median ${median.toFixed(2)} s`;
+            const w = label.length * 8.6 + 14;
+            const x = W - pad.r - w;
+            const yy = Math.max(pad.t, y(median) - 30);
+            return (
+              <>
+                <rect x={x} y={yy} width={w} height={24} rx={5} fill="var(--card)" stroke="var(--line)" />
+                <text x={x + w / 2} y={yy + 17} textAnchor="middle">
+                  {label}
+                </text>
+              </>
+            );
+          })()}
         </g>
       </svg>
       {r && hot !== undefined && (

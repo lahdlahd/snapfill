@@ -118,6 +118,10 @@ export const KNOWN_SOLVERS: Record<string, string> = {
   "0x6cb6a806f3c11682d8b6dd698b93609e57e54ae7": "SNAPFILL demo solver, run by the SNAPFILL team",
 };
 
+/** Orders opened by this address are scheduled demo traffic from the hosted solver (DEMO_ORDER_MINUTES). */
+export const DEMO_USER = "0x6cb6a806f3c11682d8b6dd698b93609e57e54ae7";
+export const isDemo = (user: string) => user.toLowerCase() === DEMO_USER;
+
 /** Orders opened after this time (unix s) are tracked by SnapfillRefunder and refunded automatically. */
 export const AUTO_REFUND_SINCE = Number(env("NEXT_PUBLIC_AUTO_REFUND_SINCE", "1796208600")); // 2 Dec 2026 10:50 UTC
 

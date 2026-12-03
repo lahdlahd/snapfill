@@ -70,6 +70,13 @@ export const destinationSettlerAbi = [
   },
   {
     type: "function",
+    name: "filledBy",
+    stateMutability: "view",
+    inputs: [{ name: "orderId", type: "bytes32" }],
+    outputs: [{ name: "", type: "address" }],
+  },
+  {
+    type: "function",
     name: "fill",
     stateMutability: "nonpayable",
     inputs: [

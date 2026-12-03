@@ -1,6 +1,6 @@
 import { RunsChart } from "@/components/RunsChart";
 import { IconExternal } from "@/components/Icons";
-import { BENCH, BURST, BURST_LEGS, fmtS, LEGS, stats } from "@/lib/benchmark";
+import { BENCH, BURST, BURST_LEGS, fmtS, LEGS, onchain, stats } from "@/lib/benchmark";
 import { REPO_URL, short, txUrl } from "@/lib/config";
 
 export default function Performance() {
@@ -12,19 +12,57 @@ export default function Performance() {
   const top = Math.ceil(Math.max(...legs.map((l) => l.s.max)));
   const pct = (v: number) => `${(v / top) * 100}%`;
   const ok = BENCH.runs.length;
+  const oc = onchain();
   const bKey = stats(BURST.runs, "fillToRepaid");
   const bLegs = BURST_LEGS.map((l) => ({ ...l, s: stats(BURST.runs, l.key) }));
 
   return (
     <div className="stack">
       <p className="page-intro">
-        {ok} orders on testnet on {BENCH.date}, one at a time, all {ok} repaid. Every number here is computed from the raw run log
-        in the repository, and every transaction is linked in the{" "}
+        Real orders on testnet: {ok} one at a time on {BENCH.date}, {BURST.opened} with five in flight on {BURST.date}, and a first run of{" "}
+        {BENCH.firstRuns.length} with an earlier solver. All were repaid. Every number here is computed from the raw run logs in the
+        repository, and every transaction is linked in the{" "}
         <a href={`${REPO_URL}/blob/main/${BENCH.reportPath}`} target="_blank" rel="noreferrer">
           full report
         </a>
         .
       </p>
+
+      <section className="panel" aria-labelledby="oc-h">
+        <h2 id="oc-h">On-chain: fill block to repayment block</h2>
+        <p className="sub">
+          Read from the chains themselves, with no polling or wall clock: the timestamp of the fill&rsquo;s block on Unichain Sepolia and of
+          the repayment&rsquo;s block on Base Sepolia, for every benchmark order.
+        </p>
+        <div className="tiles" style={{ marginTop: 16, marginBottom: 0, gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+          <div className="tile">
+            <div className="label">Repaid within</div>
+            <div className="value figure">
+              {oc.max}
+              <small>s</small>
+            </div>
+            <div className="foot">
+              of the fill, in {oc.n} of {oc.n} orders
+            </div>
+          </div>
+          <div className="tile">
+            <div className="label">Within 1 s</div>
+            <div className="value figure">
+              {oc.within1}
+              <small>/{oc.n}</small>
+            </div>
+            <div className="foot">orders</div>
+          </div>
+          <div className="tile">
+            <div className="label">Median gap</div>
+            <div className="value figure">
+              {oc.median}
+              <small>s</small>
+            </div>
+            <div className="foot">block timestamps are whole seconds</div>
+          </div>
+        </div>
+      </section>
 
       <div className="tiles">
         <div className="tile">

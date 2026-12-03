@@ -24,7 +24,8 @@ export default function LiveOrders() {
     <div className="stack">
       <p className="page-intro">
         Every order opened on Base Sepolia in the last hour, joined with its fill on Unichain, Reactive&rsquo;s record on Lasna and
-        its repayment on Base. Read directly from the three chains every few seconds. <SolverStatus />
+        its repayment on Base. Read directly from the three chains every few seconds. Orders tagged &ldquo;demo&rdquo; are scheduled
+        demo traffic from the SNAPFILL team: real orders, settled on-chain like any other. <SolverStatus />
       </p>
       {failing.length > 0 && (
         <div className="notice error" role="status">

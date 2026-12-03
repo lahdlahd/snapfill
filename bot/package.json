@@ -12,7 +12,8 @@
     "solver": "tsx src/solver.ts",
     "bench": "tsx src/bench.ts",
     "typecheck": "tsc --noEmit",
-    "report": "tsx src/report.ts"
+    "report": "tsx src/report.ts",
+    "keygen": "tsx src/keygen.ts"
   },
   "dependencies": {
     "dotenv": "17.2.3",
