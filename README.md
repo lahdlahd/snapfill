@@ -4,6 +4,8 @@
 
 Entry for the Reactive Omni Buildathon, track **Every Second Counts**.
 
+**Demo video (2:48):** https://youtu.be/mtLn8hJaTsk · **Live app:** https://snapfill-five.vercel.app
+
 In a cross-chain intent, the user locks funds on one chain and a solver pays them on another chain
 first, then waits to be repaid. How long that wait lasts decides how much capital a solver has to keep
 idle. ERC-7683 leaves the repayment check to each protocol: Across uses an optimistic oracle, UniswapX
